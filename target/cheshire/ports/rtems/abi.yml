@@ -24,7 +24,7 @@ default:
 - enabled-by:
   - riscv/rv64imafdc
   value:
-  - -march=rv64imafdc_zicsr_zifencei
+  - -march=rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbc_zicond_zcb_zkn_zicbom
   - -mabi=lp64d
   - -mcmodel=medany
 - enabled-by:

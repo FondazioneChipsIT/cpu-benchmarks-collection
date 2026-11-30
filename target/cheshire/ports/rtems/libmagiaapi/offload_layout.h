@@ -8,11 +8,12 @@
 //   - the MBOX_* codes                                  (HERO2/sw/libhero/include/libhero/host/hero_api.h)
 //
 // MAGIA v4 memory map (magia-sdk/gvsoc/pulp/pulp/chips/magia_v4/arch.py, magia_v4/link.ld):
-//   L2           0xC000_0000 - 0xFFFF_FFFF (L2_SIZE = 1 GB by default)
+//   L2           0xC000_0000 - 0xFFFF_EFFF (L2_SIZE = 0x3FFF_F000 by default)
 //   code         0xCC00_0000 (instrram, 32 KB)    <- DO NOT use
 //   data/.bss    0xCC01_0000 (dataram)            <- DO NOT use
 //   TEST_END     0xCCFF_0000                      <- DO NOT use
 //   stdout       0xFFFF_0004                      <- DO NOT use
+//   CSR page     0xFFFF_F000 (fetch enable, entry @ +0x8; csr-memdev, not L2)
 // The offload structures are therefore placed at the beginning of the L2.
 //
 // Riccardo: this file is the contract to share with the RTEMS host. With UMA

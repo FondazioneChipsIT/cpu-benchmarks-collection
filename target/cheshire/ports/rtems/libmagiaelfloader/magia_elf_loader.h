@@ -35,9 +35,11 @@ extern "C" {
  * MAGIA fetch enable, GVSoC polls this address for the FETCH_ENABLE_PATTERN,
  * when found, it raise the fetch enable for Magia. 
  * (gvsoc pulp/chips/magia_v4/arch.py, FETCH_ENABLE_ADDR_START): must be written
- * after the entry point word.
+ * after the entry point word. First word of the CSR page 0xFFFF_F000 (last
+ * 4 KiB of the 32-bit space, QEMU -M cheshire,csr-memdev=...), outside the
+ * L2 / host RAM, which ends at 0xFFFF_EFFF.
  */
-#define FETCH_ENABLE_BUFFER 0xCCFF0400UL
+#define FETCH_ENABLE_BUFFER 0xFFFFF000UL
 #define fetch_enable_buffer ((volatile uint32_t *) FETCH_ENABLE_BUFFER)
 
 /*
@@ -45,7 +47,7 @@ extern "C" {
  * (gvsoc pulp/chips/magia_v4/arch.py, ENTRY_ADDR_START): must be written
  * before the fetch enable word.
  */
-#define MAGIA_ENTRY_BUFFER 0xCCFF0408UL
+#define MAGIA_ENTRY_BUFFER 0xFFFFF008UL
 #define magia_entry_buffer ((volatile uint32_t *) MAGIA_ENTRY_BUFFER)
 
 typedef struct {

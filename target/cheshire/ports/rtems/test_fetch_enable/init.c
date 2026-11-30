@@ -60,7 +60,8 @@ const char rtems_test_name[] = "FETCH ENABLE";
 #define exchange_buffer ((volatile uint32_t *) UMA_EXCHANGE_BUFFER)
 
 //#define FETCH_ENABLE_BUFFER 0xCCFEFFF8UL
-#define FETCH_ENABLE_BUFFER 0xCCFF0400UL
+/* CSR page 0xFFFF_F000 (gvsoc magia_v4/arch.py, FETCH_ENABLE_ADDR_START) */
+#define FETCH_ENABLE_BUFFER 0xFFFFF000UL
 #define fetch_enable_buffer ((volatile uint32_t *) FETCH_ENABLE_BUFFER)
 
 /* Exchange buffer layout (32-bit words) */

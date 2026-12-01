@@ -8,6 +8,7 @@ cxxflags:
 - -std=c++17
 - -fno-exceptions
 - -fno-rtti
+- ${UBSAN_FLAGS}
 enabled-by: true
 includes: []
 install:

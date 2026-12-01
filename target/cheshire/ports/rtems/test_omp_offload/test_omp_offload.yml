@@ -1,6 +1,7 @@
 SPDX-License-Identifier: CC-BY-SA-4.0 OR BSD-2-Clause
 build-type: test-program
-cflags: []
+cflags:
+- ${UBSAN_FLAGS}
 copyrights:
 - Copyright (C) 2026 Chips-IT
 cppflags: []
@@ -20,4 +21,5 @@ use-after:
 - openmptargetmagia
 - magia_api
 - magia_elf_loader
+- ubsanmin
 use-before: []

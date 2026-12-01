@@ -31,6 +31,10 @@ links:
 - role: build-dependency
   uid: libopenmptargetmagia
 - role: build-dependency
+  uid: libubsanmin
+- role: build-dependency
+  uid: optubsanflags
+- role: build-dependency
   uid: librtemscpu
 - role: build-dependency
   uid: librtemscxx

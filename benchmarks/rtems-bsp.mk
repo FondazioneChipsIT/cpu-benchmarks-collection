@@ -18,6 +18,13 @@ MAGIA_ELF        ?= $(HOME)/magia-sdk/build/bin/test_uma_sync
 # make working directory, a leading '~/' against $(HOME); empty stays empty
 MAGIA_ELF_ABS    := $(if $(strip $(MAGIA_ELF)),$(abspath $(patsubst ~/%,$(HOME)/%,$(strip $(MAGIA_ELF)))))
 
+# UBSan on the Chips-IT code (test_omp_offload + magia_api, magia_elf_loader,
+# openmptargetmagia), RTEMS option UBSAN_FLAGS: make rtems UBSAN=1. The failed
+# checks are printed with printk by the ubsanmin library (minimal runtime: the
+# toolchain has no libubsan). Empty by default: no instrumentation.
+UBSAN            ?=
+UBSAN_FLAGS_VAL  := $(if $(strip $(UBSAN)),-fsanitize=undefined -fno-sanitize=vptr)
+
 DTC              := dtc
 PYTHON           := python3
 
@@ -81,6 +88,7 @@ gen-config-ini:
 	@echo "RTEMS_DEBUG = False" >> $(CONFIG_INI)
 	@echo "LDFLAGS = -Wl,--gc-sections" >> $(CONFIG_INI)
 	@echo "MAGIA_ELF_PATH = $(MAGIA_ELF_ABS)" >> $(CONFIG_INI)
+	@echo "UBSAN_FLAGS = $(UBSAN_FLAGS_VAL)" >> $(CONFIG_INI)
 	@echo "[CONFIG] Written $(CONFIG_INI) with RTEMS_SMP = $(RTEMS_SMP_VAL)"
 ifeq ($(DTS_BASENAME),astral)
 	@echo "RISCV_RAM_REGION_BEGIN = 0x10000000" >> $(CONFIG_INI)
@@ -169,6 +177,13 @@ ifneq ($(wildcard $(BSP_DIR)/test_fetch_enable),)
 		$(RTEMS_DIR)/cpukit/include/rtems/magia/omptarget_minimal.h
 	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/libopenmptargetmagia.yml \
 		$(RTEMS_DIR)/spec/build/cpukit/libopenmptargetmagia.yml
+	@echo "[BSP] Copying ubsanmin (minimal UBSan runtime) and option UBSAN_FLAGS into RTEMS cpukit..."
+	install -Dm644 $(BSP_DIR)/libubsanmin/ubsan_minimal.c \
+		$(RTEMS_DIR)/cpukit/libubsanmin/ubsan_minimal.c
+	install -Dm644 $(BSP_DIR)/libubsanmin/libubsanmin.yml \
+		$(RTEMS_DIR)/spec/build/cpukit/libubsanmin.yml
+	install -Dm644 $(BSP_DIR)/libubsanmin/optubsanflags.yml \
+		$(RTEMS_DIR)/spec/build/cpukit/optubsanflags.yml
 	install -Dm644 $(BSP_DIR)/libmagiaelfloader/cpukit-grp.yml \
 		$(RTEMS_DIR)/spec/build/cpukit/grp.yml
 	@echo "[BSP] Copying test_elf_loader sample into RTEMS..."

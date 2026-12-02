@@ -31,16 +31,8 @@
 #endif
 
 /*
- * RTEMS <-> MAGIA (GVSoC) synchronization test over the shared memory (UMA).
- *
- * Handshake:
- *   1. RTEMS invalidates the two sync words, then writes GUEST_READY;
- *   2. MAGIA sees GUEST_READY and writes MAGIA_TO_GUEST;
- *   3. RTEMS sees MAGIA_TO_GUEST and answers GUEST_TO_MAGIA.
- *
- * Run together with the MAGIA test test_uma_sync, e.g.
- *   launch_qemu_cheshire_gvsoc_magia.py --binary .../test_uma_sync \
- *       --bios .../testsuites/samples/test_fetch_enable.exe
+ * RTEMS ELF loader for MAGIA (GVSoC) over the shared memory (UMA): see the
+ * comment before Init() below.
  */
 
 #include <rtems.h>
@@ -59,67 +51,42 @@
 const char rtems_test_name[] = "ELF LOADER";
 
 /*
- * Fixed RTEMS <-> MAGIA exchange buffer in the shared memory, independent of
- * the application layout (gvsoc pulp/chips/magia_v2/arch.py, UMA_EXCHANGE_ADDR).
- * GVSoC maps the MAGIA L2 (0xC000_0000) on the part of the QEMU RAM seen at
- * 0xC000_0000, so RTEMS and MAGIA use the same address: 0xC100_0000.
- * Outside the RTEMS RAM region (0x80000000 + RISCV_RAM_REGION_SIZE = 4 MiB);
- * requires a QEMU RAM covering it (e.g. -m 2G).
+ * Generic MAGIA test runner: loads the embedded MAGIA ELF (any magia-sdk test,
+ * e.g. the mesh tests) into the shared L2, writes its entry point and enables
+ * the fetch, then waits. MAGIA reports the end of the test to the GVSoC kill
+ * module, which stops GVSoC; RTEMS is not notified, so the launcher stops QEMU
+ * when GVSoC exits (launch_qemu_cheshire_gvsoc_magia_with_elf_loader.py
+ * --end-on-gvsoc-exit). The former handshake with the MAGIA test
+ * test_uma_sync is gone (that test no longer exists in magia-sdk).
+ *
+ * Build: make rtems MAGIA_ELF=/path/to/magia.elf [UBSAN=1]
  */
-#define UMA_EXCHANGE_BUFFER 0xC1000000UL
-#define exchange_buffer ((volatile uint32_t *) UMA_EXCHANGE_BUFFER)
-
-/* Exchange buffer layout (32-bit words) */
-#define SYNC_FROM_MAGIA 0   /* written by MAGIA */
-#define SYNC_TO_MAGIA   1   /* written by RTEMS */
-#define GUEST_READY_IDX 2   /* written by RTEMS */
-
-#define INVALID_PATTERN 0xFAFAFAFAU
-#define GUEST_READY     0x5EADBEEFU
-#define MAGIA_TO_GUEST  0x9ABCDEF0U
-#define GUEST_TO_MAGIA  0xAAAAAAAAU
-
-static inline void write_fence( void )
-{
-  __asm__ volatile ( "fence rw, w" ::: "memory" );
-}
 
 /* MAGIA ELF embedded in the image by magia_elf.c (.incbin) */
 extern const unsigned char magia_elf[];
 extern const size_t magia_elf_size;
 
-
-
 static rtems_task Init( rtems_task_argument ignored )
 {
   (void) ignored;
-  
-  /** ELF Loader **/
-   elf_info_t elf_info;
-   memset(&elf_info, 0, sizeof(elf_info));
-   
-   load_elf_from_memory(magia_elf, magia_elf_size, &elf_info);
-   
-   set_entry_point_and_enable_fetch(&elf_info);  
-  /**************/
 
-  exchange_buffer[ SYNC_FROM_MAGIA ] = INVALID_PATTERN;
-  exchange_buffer[ SYNC_TO_MAGIA ] = INVALID_PATTERN;
-  write_fence();
-  exchange_buffer[ GUEST_READY_IDX ] = GUEST_READY;
-  printf( "[RTEMS] guest ready, waiting for MAGIA\n" );
+  elf_info_t elf_info;
+  memset( &elf_info, 0, sizeof( elf_info ) );
 
-  while ( exchange_buffer[ SYNC_FROM_MAGIA ] != MAGIA_TO_GUEST ) {
-    /* busy wait: the clock driver is disabled */
+  if ( magia_elf_size == 0 ) {
+    printf( "[RTEMS] no MAGIA ELF embedded (make rtems MAGIA_ELF=...)\n" );
+    rtems_test_exit( 1 );
   }
 
-  write_fence();
-  exchange_buffer[ SYNC_TO_MAGIA ] = GUEST_TO_MAGIA;
-  printf( "[RTEMS] received 0x%08" PRIx32 " from MAGIA, answered 0x%08" PRIx32 "\n",
-          (uint32_t) MAGIA_TO_GUEST, (uint32_t) GUEST_TO_MAGIA );
+  load_elf_from_memory( magia_elf, magia_elf_size, &elf_info );
+  set_entry_point_and_enable_fetch( &elf_info );
 
-  TEST_END();
-  rtems_test_exit( 0 );
+  printf( "[RTEMS] MAGIA started, entry=0x%08" PRIx32 ", waiting for GVSoC to end the test\n",
+          (uint32_t) elf_info.entry );
+
+  while ( true ) {
+    /* busy wait: the clock driver is disabled, the launcher stops QEMU */
+  }
 }
 
 /* NOTICE: the clock driver is explicitly disabled */

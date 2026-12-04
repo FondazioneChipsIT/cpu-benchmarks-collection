@@ -229,6 +229,26 @@ ifneq ($(wildcard $(BSP_DIR)/test_fetch_enable),)
 	$(PYTHON) $(GEN_OMP_ENTRIES) \
 		$(RTEMS_DIR)/testsuites/samples/test_omp_matvec/magia_omp_entries.h \
 		$(MAGIA_ELF_ABS)
+	@echo "[BSP] Copying test_omp_gesummv sample into RTEMS..."
+	install -Dm644 $(BSP_DIR)/test_omp_gesummv/init.c \
+		$(RTEMS_DIR)/testsuites/samples/test_omp_gesummv/init.c
+	install -Dm644 $(BSP_DIR)/test_omp_gesummv/magia_elf.c \
+		$(RTEMS_DIR)/testsuites/samples/test_omp_gesummv/magia_elf.c
+	install -Dm644 $(BSP_DIR)/test_omp_gesummv/test_omp_gesummv.yml \
+		$(RTEMS_DIR)/spec/build/testsuites/samples/test_omp_gesummv.yml
+	$(PYTHON) $(GEN_OMP_ENTRIES) \
+		$(RTEMS_DIR)/testsuites/samples/test_omp_gesummv/magia_omp_entries.h \
+		$(MAGIA_ELF_ABS)
+	@echo "[BSP] Copying test_omp_mathf sample into RTEMS..."
+	install -Dm644 $(BSP_DIR)/test_omp_mathf/init.c \
+		$(RTEMS_DIR)/testsuites/samples/test_omp_mathf/init.c
+	install -Dm644 $(BSP_DIR)/test_omp_mathf/magia_elf.c \
+		$(RTEMS_DIR)/testsuites/samples/test_omp_mathf/magia_elf.c
+	install -Dm644 $(BSP_DIR)/test_omp_mathf/test_omp_mathf.yml \
+		$(RTEMS_DIR)/spec/build/testsuites/samples/test_omp_mathf.yml
+	$(PYTHON) $(GEN_OMP_ENTRIES) \
+		$(RTEMS_DIR)/testsuites/samples/test_omp_mathf/magia_omp_entries.h \
+		$(MAGIA_ELF_ABS)
 	@echo "[BSP] Installing samples group (RTEMS samples + Chips-IT samples)..."
 	install -Dm644 $(BSP_DIR)/samples-grp.yml \
 		$(RTEMS_DIR)/spec/build/testsuites/samples/grp.yml

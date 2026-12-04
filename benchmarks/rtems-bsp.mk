@@ -27,6 +27,8 @@ UBSAN_FLAGS_VAL  := $(if $(strip $(UBSAN)),-fsanitize=undefined -fno-sanitize=vp
 
 DTC              := dtc
 PYTHON           := python3
+# Writes magia_omp_entries.h (OpenMP kernel names) of the OMP samples from the MAGIA ELF
+GEN_OMP_ENTRIES  := $(BSP_DIR)/scripts/gen_magia_omp_entries.py
 
 ifeq ($(findstring astral,$(BSP_DIR)),astral)
     DTS_BASENAME := astral
@@ -184,7 +186,8 @@ ifneq ($(wildcard $(BSP_DIR)/test_fetch_enable),)
 		$(RTEMS_DIR)/spec/build/cpukit/libubsanmin.yml
 	install -Dm644 $(BSP_DIR)/libubsanmin/optubsanflags.yml \
 		$(RTEMS_DIR)/spec/build/cpukit/optubsanflags.yml
-	install -Dm644 $(BSP_DIR)/libmagiaelfloader/cpukit-grp.yml \
+	@echo "[BSP] Installing cpukit group (RTEMS libraries + Chips-IT libraries)..."
+	install -Dm644 $(BSP_DIR)/cpukit-grp.yml \
 		$(RTEMS_DIR)/spec/build/cpukit/grp.yml
 	@echo "[BSP] Copying test_elf_loader sample into RTEMS..."
 	install -Dm644 $(BSP_DIR)/test_elf_loader/init.c \
@@ -195,7 +198,6 @@ ifneq ($(wildcard $(BSP_DIR)/test_fetch_enable),)
 		$(RTEMS_DIR)/spec/build/testsuites/samples/test_elf_loader.yml
 	install -Dm644 $(BSP_DIR)/test_elf_loader/optmagiaelfpath.yml \
 		$(RTEMS_DIR)/spec/build/testsuites/samples/optmagiaelfpath.yml
-ifneq ($(wildcard $(BSP_DIR)/test_omp_offload),)
 	@echo "[BSP] Copying test_omp_offload sample into RTEMS..."
 	install -Dm644 $(BSP_DIR)/test_omp_offload/init.c \
 		$(RTEMS_DIR)/testsuites/samples/test_omp_offload/init.c
@@ -204,7 +206,7 @@ ifneq ($(wildcard $(BSP_DIR)/test_omp_offload),)
 	install -Dm644 $(BSP_DIR)/test_omp_offload/test_omp_offload.yml \
 		$(RTEMS_DIR)/spec/build/testsuites/samples/test_omp_offload.yml
 	@echo "[BSP] Generating test_omp_offload entry names from the MAGIA ELF..."
-	$(PYTHON) $(BSP_DIR)/test_omp_offload/gen_magia_omp_entries.py \
+	$(PYTHON) $(GEN_OMP_ENTRIES) \
 		$(RTEMS_DIR)/testsuites/samples/test_omp_offload/magia_omp_entries.h \
 		$(MAGIA_ELF_ABS)
 	@echo "[BSP] Copying test_omp_axpy sample into RTEMS..."
@@ -214,17 +216,12 @@ ifneq ($(wildcard $(BSP_DIR)/test_omp_offload),)
 		$(RTEMS_DIR)/testsuites/samples/test_omp_axpy/magia_elf.c
 	install -Dm644 $(BSP_DIR)/test_omp_axpy/test_omp_axpy.yml \
 		$(RTEMS_DIR)/spec/build/testsuites/samples/test_omp_axpy.yml
-	$(PYTHON) $(BSP_DIR)/test_omp_offload/gen_magia_omp_entries.py \
+	$(PYTHON) $(GEN_OMP_ENTRIES) \
 		$(RTEMS_DIR)/testsuites/samples/test_omp_axpy/magia_omp_entries.h \
 		$(MAGIA_ELF_ABS)
-	@echo "[BSP] Installing samples group (test_fetch_enable, test_elf_loader, test_omp_offload and test_omp_axpy)..."
-	install -Dm644 $(BSP_DIR)/test_omp_offload/grp.yml \
+	@echo "[BSP] Installing samples group (RTEMS samples + Chips-IT samples)..."
+	install -Dm644 $(BSP_DIR)/samples-grp.yml \
 		$(RTEMS_DIR)/spec/build/testsuites/samples/grp.yml
-else
-	@echo "[BSP] Installing samples group (test_fetch_enable and test_elf_loader)..."
-	install -Dm644 $(BSP_DIR)/test_fetch_enable/grp.yml \
-		$(RTEMS_DIR)/spec/build/testsuites/samples/grp.yml
-endif
 endif
 
 # ============================================================

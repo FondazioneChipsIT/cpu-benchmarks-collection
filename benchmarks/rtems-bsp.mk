@@ -207,7 +207,17 @@ ifneq ($(wildcard $(BSP_DIR)/test_omp_offload),)
 	$(PYTHON) $(BSP_DIR)/test_omp_offload/gen_magia_omp_entries.py \
 		$(RTEMS_DIR)/testsuites/samples/test_omp_offload/magia_omp_entries.h \
 		$(MAGIA_ELF_ABS)
-	@echo "[BSP] Installing samples group (test_fetch_enable, test_elf_loader and test_omp_offload)..."
+	@echo "[BSP] Copying test_omp_axpy sample into RTEMS..."
+	install -Dm644 $(BSP_DIR)/test_omp_axpy/init.c \
+		$(RTEMS_DIR)/testsuites/samples/test_omp_axpy/init.c
+	install -Dm644 $(BSP_DIR)/test_omp_axpy/magia_elf.c \
+		$(RTEMS_DIR)/testsuites/samples/test_omp_axpy/magia_elf.c
+	install -Dm644 $(BSP_DIR)/test_omp_axpy/test_omp_axpy.yml \
+		$(RTEMS_DIR)/spec/build/testsuites/samples/test_omp_axpy.yml
+	$(PYTHON) $(BSP_DIR)/test_omp_offload/gen_magia_omp_entries.py \
+		$(RTEMS_DIR)/testsuites/samples/test_omp_axpy/magia_omp_entries.h \
+		$(MAGIA_ELF_ABS)
+	@echo "[BSP] Installing samples group (test_fetch_enable, test_elf_loader, test_omp_offload and test_omp_axpy)..."
 	install -Dm644 $(BSP_DIR)/test_omp_offload/grp.yml \
 		$(RTEMS_DIR)/spec/build/testsuites/samples/grp.yml
 else

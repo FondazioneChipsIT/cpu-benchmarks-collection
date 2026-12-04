@@ -219,6 +219,16 @@ ifneq ($(wildcard $(BSP_DIR)/test_fetch_enable),)
 	$(PYTHON) $(GEN_OMP_ENTRIES) \
 		$(RTEMS_DIR)/testsuites/samples/test_omp_axpy/magia_omp_entries.h \
 		$(MAGIA_ELF_ABS)
+	@echo "[BSP] Copying test_omp_matvec sample into RTEMS..."
+	install -Dm644 $(BSP_DIR)/test_omp_matvec/init.c \
+		$(RTEMS_DIR)/testsuites/samples/test_omp_matvec/init.c
+	install -Dm644 $(BSP_DIR)/test_omp_matvec/magia_elf.c \
+		$(RTEMS_DIR)/testsuites/samples/test_omp_matvec/magia_elf.c
+	install -Dm644 $(BSP_DIR)/test_omp_matvec/test_omp_matvec.yml \
+		$(RTEMS_DIR)/spec/build/testsuites/samples/test_omp_matvec.yml
+	$(PYTHON) $(GEN_OMP_ENTRIES) \
+		$(RTEMS_DIR)/testsuites/samples/test_omp_matvec/magia_omp_entries.h \
+		$(MAGIA_ELF_ABS)
 	@echo "[BSP] Installing samples group (RTEMS samples + Chips-IT samples)..."
 	install -Dm644 $(BSP_DIR)/samples-grp.yml \
 		$(RTEMS_DIR)/spec/build/testsuites/samples/grp.yml

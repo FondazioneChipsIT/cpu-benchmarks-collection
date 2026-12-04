@@ -49,6 +49,8 @@ links:
 - role: build-dependency
   uid: test_omp_axpy
 - role: build-dependency
+  uid: test_omp_matvec
+- role: build-dependency
   uid: unlimited
 type: build
 use-after:

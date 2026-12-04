@@ -1,0 +1,25 @@
+SPDX-License-Identifier: CC-BY-SA-4.0 OR BSD-2-Clause
+build-type: test-program
+cflags:
+- ${UBSAN_FLAGS}
+copyrights:
+- Copyright (C) 2026 Chips-IT
+cppflags: []
+cxxflags: []
+enabled-by: true
+features: c cprogram
+includes: []
+ldflags: []
+links: []
+source:
+- testsuites/samples/test_omp_matvec/init.c
+- testsuites/samples/test_omp_matvec/magia_elf.c
+stlib: []
+target: testsuites/samples/test_omp_matvec.exe
+type: build
+use-after:
+- openmptargetmagia
+- magia_api
+- magia_elf_loader
+- ubsanmin
+use-before: []

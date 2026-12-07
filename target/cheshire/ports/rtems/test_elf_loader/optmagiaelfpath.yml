@@ -4,20 +4,48 @@ actions:
 - script: |
     import hashlib
     import os
-    if value:
-        value = os.path.abspath(os.path.expanduser(value))
-        if not os.path.isfile(value):
-            conf.fatal("MAGIA_ELF_PATH: file not found: " + value)
-        with open(value, "rb") as f:
+
+    def magia_abs(path):
+        return os.path.abspath(os.path.expanduser(path)) if path else ""
+
+    elf = magia_abs(value)
+    try:
+        bin_dir = magia_abs(cic.cp.get(conf.variant, "MAGIA_BIN_DIR"))
+    except Exception:
+        bin_dir = ""
+    if elf and not os.path.isfile(elf):
+        conf.fatal("MAGIA_ELF_PATH: file not found: " + elf)
+    if bin_dir and not os.path.isdir(bin_dir):
+        conf.fatal("MAGIA_BIN_DIR: directory not found: " + bin_dir)
+
+    # MAGIA ELF of each sample: test_elf_loader runs MAGIA_ELF_PATH;
+    # test_omp_<X> runs MAGIA_ELF_PATH if it is test_omp_<X>, else
+    # <MAGIA_BIN_DIR>/test_omp_<X>.  Same choice as omp_elf in rtems-bsp.mk.
+    images = {"test_elf_loader": elf}
+    for x in ("offload", "axpy", "matvec", "gesummv", "mathf"):
+        test = "test_omp_" + x
+        candidate = os.path.join(bin_dir, test) if bin_dir else ""
+        if elf and os.path.basename(elf) == test:
+            images[test] = elf
+        elif candidate and os.path.isfile(candidate):
+            images[test] = candidate
+        else:
+            images[test] = ""
+
+    for test, path in images.items():
+        if not path:
+            # sample not built (enabled-by: MAGIA_ELF_<TEST>)
+            conf.msg("MAGIA ELF of " + test, "not found, not built", color="YELLOW")
+            continue
+        with open(path, "rb") as f:
             digest = hashlib.sha1(f.read()).hexdigest()
         # The ELF is embedded with .incbin, which waf does not track: its hash
         # in the flags rebuilds magia_elf.c whenever the ELF content changes.
-        for test in ("test_elf_loader", "test_omp_offload", "test_omp_axpy",
-                     "test_omp_matvec", "test_omp_gesummv", "test_omp_mathf"):
-            self._do_append_test_cppflags(
-                conf, test, "-DMAGIA_ELF_PATH=" + value)
-            self._do_append_test_cppflags(
-                conf, test, "-DMAGIA_ELF_SHA1=" + digest)
+        self._do_append_test_cppflags(conf, test, "-DMAGIA_ELF_PATH=" + path)
+        self._do_append_test_cppflags(conf, test, "-DMAGIA_ELF_SHA1=" + digest)
+        conf.env.append_value("ENABLE", "MAGIA_ELF_" + test.upper())
+        conf.msg("MAGIA ELF of " + test, path)
+    value = elf
 - env-assign: null
 build-type: option
 copyrights:
@@ -26,9 +54,11 @@ default:
 - enabled-by: true
   value: ''
 description: |
-  Path of the MAGIA ELF embedded by the test_elf_loader sample and by the
-  test_omp_* samples (offload, axpy, matvec, gesummv, mathf) (.incbin).  If
-  empty, they are built with an empty image and panic at run time.
+  MAGIA ELF of the test_elf_loader sample (.incbin).  Together with
+  MAGIA_BIN_DIR it also chooses the ELF of each test_omp_<X> sample:
+  MAGIA_ELF_PATH if it is test_omp_<X>, else <MAGIA_BIN_DIR>/test_omp_<X>.
+  A sample without an ELF is not built: the script enables each built
+  sample with MAGIA_ELF_<SAMPLE> (enabled-by of its spec).
 enabled-by: true
 format: '{}'
 links: []

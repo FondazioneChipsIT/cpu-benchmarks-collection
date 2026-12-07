@@ -11,12 +11,28 @@ RTEMS_TOOLS      ?= $(ROOT)/target/cheshire/ports/rtems/toolchain/compiler-stric
 PREFIX           ?= $(BSP_DIR)/install
 RTEMS_BSP        := riscv/rv64imafdc
 
-# MAGIA ELF embedded by the test_elf_loader sample (RTEMS option MAGIA_ELF_PATH),
-# e.g. make rtems MAGIA_ELF=~/magia-sdk/build/bin/test_uma_sync
-MAGIA_ELF        ?= $(HOME)/magia-sdk/build/bin/test_uma_sync
-# Absolute path (waf runs in RTEMS_DIR): relative paths are resolved against the
-# make working directory, a leading '~/' against $(HOME); empty stays empty
-MAGIA_ELF_ABS    := $(if $(strip $(MAGIA_ELF)),$(abspath $(patsubst ~/%,$(HOME)/%,$(strip $(MAGIA_ELF)))))
+# MAGIA ELFs embedded in the Chips-IT samples (.incbin, RTEMS options
+# MAGIA_ELF_PATH and MAGIA_BIN_DIR, see test_elf_loader/optmagiaelfpath.yml):
+#   MAGIA_BIN_DIR  magia-sdk bin directory: each test_omp_<X> sample embeds
+#                  <dir>/test_omp_<X>, e.g. make rtems MAGIA_BIN_DIR=~/magia-sdk/build_mesh/bin
+#   MAGIA_ELF      ELF of test_elf_loader (any MAGIA test); if it is a
+#                  test_omp_<X>, it is also used by that sample
+# A sample whose ELF is missing is not built (and its old .exe is removed).
+# Relative paths are resolved against the make working directory, a leading
+# '~/' against $(HOME) (waf runs in RTEMS_DIR); empty stays empty.
+MAGIA_BIN_DIR    ?=
+MAGIA_ELF        ?=
+magia_abs         = $(if $(strip $(1)),$(abspath $(patsubst ~/%,$(HOME)/%,$(strip $(1)))))
+MAGIA_ELF_ABS    := $(call magia_abs,$(MAGIA_ELF))
+MAGIA_BIN_DIR_ABS:= $(call magia_abs,$(MAGIA_BIN_DIR))
+
+# OpenMP samples (ports/rtems/test_omp_<X>), host of the magia-sdk test_omp_<X>
+OMP_SAMPLES      := offload axpy matvec gesummv mathf
+# ELF of test_omp_<X>: MAGIA_ELF if it is test_omp_<X>, else <MAGIA_BIN_DIR>/test_omp_<X>
+# if it exists, else empty (same choice as optmagiaelfpath.yml)
+omp_elf           = $(firstword $(if $(filter test_omp_$(1),$(notdir $(MAGIA_ELF_ABS))),$(MAGIA_ELF_ABS)) \
+                    $(if $(MAGIA_BIN_DIR_ABS),$(wildcard $(MAGIA_BIN_DIR_ABS)/test_omp_$(1))))
+SAMPLES_BUILD_DIR = $(RTEMS_DIR)/build/$(RTEMS_BSP)/testsuites/samples
 
 # UBSan on the Chips-IT code (test_omp_offload + magia_api, magia_elf_loader,
 # openmptargetmagia), RTEMS option UBSAN_FLAGS: make rtems UBSAN=1. The failed
@@ -90,6 +106,7 @@ gen-config-ini:
 	@echo "RTEMS_DEBUG = False" >> $(CONFIG_INI)
 	@echo "LDFLAGS = -Wl,--gc-sections" >> $(CONFIG_INI)
 	@echo "MAGIA_ELF_PATH = $(MAGIA_ELF_ABS)" >> $(CONFIG_INI)
+	@echo "MAGIA_BIN_DIR = $(MAGIA_BIN_DIR_ABS)" >> $(CONFIG_INI)
 	@echo "UBSAN_FLAGS = $(UBSAN_FLAGS_VAL)" >> $(CONFIG_INI)
 	@echo "[CONFIG] Written $(CONFIG_INI) with RTEMS_SMP = $(RTEMS_SMP_VAL)"
 ifeq ($(DTS_BASENAME),astral)
@@ -198,57 +215,21 @@ ifneq ($(wildcard $(BSP_DIR)/test_fetch_enable),)
 		$(RTEMS_DIR)/spec/build/testsuites/samples/test_elf_loader.yml
 	install -Dm644 $(BSP_DIR)/test_elf_loader/optmagiaelfpath.yml \
 		$(RTEMS_DIR)/spec/build/testsuites/samples/optmagiaelfpath.yml
-	@echo "[BSP] Copying test_omp_offload sample into RTEMS..."
-	install -Dm644 $(BSP_DIR)/test_omp_offload/init.c \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_offload/init.c
-	install -Dm644 $(BSP_DIR)/test_omp_offload/magia_elf.c \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_offload/magia_elf.c
-	install -Dm644 $(BSP_DIR)/test_omp_offload/test_omp_offload.yml \
-		$(RTEMS_DIR)/spec/build/testsuites/samples/test_omp_offload.yml
-	@echo "[BSP] Generating test_omp_offload entry names from the MAGIA ELF..."
-	$(PYTHON) $(GEN_OMP_ENTRIES) \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_offload/magia_omp_entries.h \
-		$(MAGIA_ELF_ABS)
-	@echo "[BSP] Copying test_omp_axpy sample into RTEMS..."
-	install -Dm644 $(BSP_DIR)/test_omp_axpy/init.c \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_axpy/init.c
-	install -Dm644 $(BSP_DIR)/test_omp_axpy/magia_elf.c \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_axpy/magia_elf.c
-	install -Dm644 $(BSP_DIR)/test_omp_axpy/test_omp_axpy.yml \
-		$(RTEMS_DIR)/spec/build/testsuites/samples/test_omp_axpy.yml
-	$(PYTHON) $(GEN_OMP_ENTRIES) \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_axpy/magia_omp_entries.h \
-		$(MAGIA_ELF_ABS)
-	@echo "[BSP] Copying test_omp_matvec sample into RTEMS..."
-	install -Dm644 $(BSP_DIR)/test_omp_matvec/init.c \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_matvec/init.c
-	install -Dm644 $(BSP_DIR)/test_omp_matvec/magia_elf.c \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_matvec/magia_elf.c
-	install -Dm644 $(BSP_DIR)/test_omp_matvec/test_omp_matvec.yml \
-		$(RTEMS_DIR)/spec/build/testsuites/samples/test_omp_matvec.yml
-	$(PYTHON) $(GEN_OMP_ENTRIES) \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_matvec/magia_omp_entries.h \
-		$(MAGIA_ELF_ABS)
-	@echo "[BSP] Copying test_omp_gesummv sample into RTEMS..."
-	install -Dm644 $(BSP_DIR)/test_omp_gesummv/init.c \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_gesummv/init.c
-	install -Dm644 $(BSP_DIR)/test_omp_gesummv/magia_elf.c \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_gesummv/magia_elf.c
-	install -Dm644 $(BSP_DIR)/test_omp_gesummv/test_omp_gesummv.yml \
-		$(RTEMS_DIR)/spec/build/testsuites/samples/test_omp_gesummv.yml
-	$(PYTHON) $(GEN_OMP_ENTRIES) \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_gesummv/magia_omp_entries.h \
-		$(MAGIA_ELF_ABS)
-	@echo "[BSP] Copying test_omp_mathf sample into RTEMS..."
-	install -Dm644 $(BSP_DIR)/test_omp_mathf/init.c \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_mathf/init.c
-	install -Dm644 $(BSP_DIR)/test_omp_mathf/magia_elf.c \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_mathf/magia_elf.c
-	install -Dm644 $(BSP_DIR)/test_omp_mathf/test_omp_mathf.yml \
-		$(RTEMS_DIR)/spec/build/testsuites/samples/test_omp_mathf.yml
-	$(PYTHON) $(GEN_OMP_ENTRIES) \
-		$(RTEMS_DIR)/testsuites/samples/test_omp_mathf/magia_omp_entries.h \
-		$(MAGIA_ELF_ABS)
+	install -Dm644 $(BSP_DIR)/test_elf_loader/optmagiabindir.yml \
+		$(RTEMS_DIR)/spec/build/testsuites/samples/optmagiabindir.yml
+	@for x in $(OMP_SAMPLES); do \
+		echo "[BSP] Copying test_omp_$$x sample into RTEMS..."; \
+		install -Dm644 $(BSP_DIR)/test_omp_$$x/init.c \
+			$(RTEMS_DIR)/testsuites/samples/test_omp_$$x/init.c && \
+		install -Dm644 $(BSP_DIR)/test_omp_$$x/magia_elf.c \
+			$(RTEMS_DIR)/testsuites/samples/test_omp_$$x/magia_elf.c && \
+		install -Dm644 $(BSP_DIR)/test_omp_$$x/test_omp_$$x.yml \
+			$(RTEMS_DIR)/spec/build/testsuites/samples/test_omp_$$x.yml || exit 1; \
+	done
+	@echo "[BSP] Generating the OpenMP entry names of each sample from its MAGIA ELF..."
+	$(foreach x,$(OMP_SAMPLES),$(PYTHON) $(GEN_OMP_ENTRIES) \
+		$(RTEMS_DIR)/testsuites/samples/test_omp_$(x)/magia_omp_entries.h \
+		$(call omp_elf,$(x)) &&) true
 	@echo "[BSP] Installing samples group (RTEMS samples + Chips-IT samples)..."
 	install -Dm644 $(BSP_DIR)/samples-grp.yml \
 		$(RTEMS_DIR)/spec/build/testsuites/samples/grp.yml
@@ -271,6 +252,10 @@ configure: gen-config-ini patch
 # ============================================================
 .PHONY: build
 build: configure
+	@# waf does not delete the .exe of a sample that is no longer enabled: remove
+	@# the MAGIA samples, the enabled ones are linked again
+	rm -f $(SAMPLES_BUILD_DIR)/test_elf_loader.exe \
+		$(foreach x,$(OMP_SAMPLES),$(SAMPLES_BUILD_DIR)/test_omp_$(x).exe)
 	cd $(RTEMS_DIR) && \
 	PATH=$(RTEMS_TOOLS)/bin:$$PATH \
 	./waf

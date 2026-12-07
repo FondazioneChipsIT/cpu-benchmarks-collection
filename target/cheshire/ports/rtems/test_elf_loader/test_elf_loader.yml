@@ -6,7 +6,7 @@ copyrights:
 - Copyright (C) 2026 Chips-IT
 cppflags: []
 cxxflags: []
-enabled-by: true
+enabled-by: MAGIA_ELF_TEST_ELF_LOADER
 features: c cprogram
 includes: []
 ldflags: []

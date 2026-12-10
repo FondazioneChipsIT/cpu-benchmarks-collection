@@ -99,9 +99,23 @@ TODO complete
 
 * `coremark`
 * `coremark-pro`: WIP
-* `embench-iot`
-* `riscv-tests`
+* `embench-iot`: Embench IoT 2.0 (`EMBENCH_GSF`, `EMBENCH_WARMUP`: global scale
+  factor and warm-up iterations, default 1)
+* `embench-dsp`: Embench DSP 1.0
+* `riscv-tests`: the benchmarks of riscv-tests
 * `stream`
+
+### Cheshire options
+
+* `CHS_CORE_FREQ`: core frequency in Hz for the UART and timing; measured
+  against the RTC if unset
+* `CHS_ROI_SCRATCH`: SoC scratch register whose bit 0 is set during the timed
+  region (CoreMark, Embench IoT, Embench DSP), for a testbench or profiler to
+  gate on; unused if unset
+
+The Cheshire libraries are built with LTO, so `libcheshire.a` must come from the
+same GCC version as `PLATFORM_CROSS_COMPILE`; `PLAT_LIB_DIR` points to another
+build of it.
 
 ## Adding a New Benchmark
 * Add the benchmark sources as a submodule under

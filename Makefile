@@ -2,7 +2,7 @@
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 
 # Toolchain binaries
-PLATFORM_CROSS_COMPILE ?= riscv64-unknown-elf-
+PLATFORM_CROSS_COMPILE ?= riscv64-unknown-elf
 CC      := $(PLATFORM_CROSS_COMPILE)-gcc
 AR      := $(PLATFORM_CROSS_COMPILE)-ar
 OBJCOPY := $(PLATFORM_CROSS_COMPILE)-objcopy

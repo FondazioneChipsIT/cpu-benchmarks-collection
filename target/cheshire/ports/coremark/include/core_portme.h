@@ -21,6 +21,7 @@ Original Author: Shay Gal-on
 #include "dif/uart.h"
 #include "params.h"
 #include "util.h"
+#include "chs_bench.h"
 
 /* Topic : Description
         This file contains configuration constants required to execute on

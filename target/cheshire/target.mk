@@ -11,8 +11,20 @@ PLAT_FLAGS   = -DOT_PLATFORM_RV32 -march=rv64gc_zifencei -mabi=lp64d -mstrict-al
 PLAT_CFLAGS  = $(PLAT_FLAGS) -ggdb -mcmodel=medany -mexplicit-relocs -fno-builtin -fverbose-asm -pipe -Wno-error=return-mismatch -Wno-error=implicit-int -Wno-error=implicit-function-declaration
 PLAT_LDFLAGS = $(PLAT_FLAGS) -nostartfiles -Wl,--gc-sections -Wl,-L$(PLAT_LD_DIR) -Wl,-L$(PLAT_LIB_DIR)
 
+# Optional: a fixed core frequency in Hz instead of measuring it against the RTC,
+# and the SoC scratch register marking the timed region (see chs_bench.h)
+CHS_CORE_FREQ   ?=
+CHS_ROI_SCRATCH ?=
+ifneq ($(CHS_CORE_FREQ),)
+PLAT_CFLAGS += -DCHS_CORE_FREQ=$(CHS_CORE_FREQ)
+endif
+ifneq ($(CHS_ROI_SCRATCH),)
+PLAT_CFLAGS += -DCHS_ROI_SCRATCH=$(CHS_ROI_SCRATCH)
+endif
+
 # Include paths
 PLAT_INCLUDES = \
+	-I$(ROOT)/target/cheshire/include \
 	-I$(PLAT_INCLUDE_DIR) \
 	-I$(PLATFORM_SW_ROOT)/deps/printf \
         -I$(CHS_LLC_DIR)/sw/include \

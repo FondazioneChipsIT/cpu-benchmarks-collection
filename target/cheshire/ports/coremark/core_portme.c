@@ -76,6 +76,7 @@ static CORETIMETYPE start_time_val, stop_time_val;
 void
 start_time(void)
 {
+    chs_bench_roi_begin();
     GETMYTIME(&start_time_val);
 }
 /* Function : stop_time
@@ -90,6 +91,7 @@ void
 stop_time(void)
 {
     GETMYTIME(&stop_time_val);
+    chs_bench_roi_end();
 }
 /* Function : get_time
         Return an abstract "ticks" number that signifies time on the system.
@@ -131,9 +133,7 @@ void
 portable_init(core_portable *p, int *argc, char *argv[])
 {
 
-    ee_u32 rtc_freq = CHS_REGS->rtc_freq.f.ref_freq;
-    ee_u64 reset_freq = clint_get_core_freq(rtc_freq, 2500);
-    uart_init(&__uart_base_addr__, reset_freq, __BOOT_BAUDRATE);
+    uart_init(&__uart_base_addr__, chs_bench_core_freq(), __BOOT_BAUDRATE);
 
     (void)argc; // prevent unused warning
     (void)argv; // prevent unused warning

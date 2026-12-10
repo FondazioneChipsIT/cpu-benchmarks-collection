@@ -59,10 +59,7 @@ void *__attribute__((used)) _sbrk(ptrdiff_t incr)
 
 void exit(int code)
 {
-  uart_write_flush(&__uart_base_addr__);
-  CHS_BENCH_REGS->scratch[2].w = ((uint32_t)code << 1) | 1;
-  while (1)
-    asm volatile("wfi");
+  chs_bench_exit(code);
 }
 
 int __real_main(int argc, char **argv);

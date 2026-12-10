@@ -7,7 +7,11 @@ PLAT_INCLUDE_DIR := $(PLATFORM_SW_ROOT)/include
 PLAT_LIB_DIR     := $(PLATFORM_SW_ROOT)/lib
 PLAT_LD_DIR      := $(PLATFORM_SW_ROOT)/link
 
-PLAT_FLAGS   = -DOT_PLATFORM_RV32 -march=rv64gc_zifencei -mabi=lp64d -mstrict-align -O3 -Wall -Wextra -static -ffunction-sections -fdata-sections -frandom-seed=cheshire -fuse-linker-plugin -flto -Wl,-flto
+# ISA and optimisation level of the benchmarks
+CHS_MARCH ?= rv64gc_zifencei
+CHS_OPT   ?= -O3
+
+PLAT_FLAGS   = -DOT_PLATFORM_RV32 -march=$(CHS_MARCH) -mabi=lp64d -mstrict-align $(CHS_OPT) -Wall -Wextra -static -ffunction-sections -fdata-sections -frandom-seed=cheshire -fuse-linker-plugin -flto -Wl,-flto
 PLAT_CFLAGS  = $(PLAT_FLAGS) -ggdb -mcmodel=medany -mexplicit-relocs -fno-builtin -fverbose-asm -pipe -Wno-error=return-mismatch -Wno-error=implicit-int -Wno-error=implicit-function-declaration
 PLAT_LDFLAGS = $(PLAT_FLAGS) -nostartfiles -Wl,--gc-sections -Wl,-L$(PLAT_LD_DIR) -Wl,-L$(PLAT_LIB_DIR)
 

@@ -107,6 +107,8 @@ TODO complete
 
 ### Cheshire options
 
+* `CHS_MARCH`, `CHS_OPT`: `-march` and optimisation level of the benchmarks,
+  default `rv64gc_zifencei` and `-O3`
 * `CHS_CORE_FREQ`: core frequency in Hz for the UART and timing; measured
   against the RTC if unset
 * `CHS_ROI_SCRATCH`: SoC scratch register whose bit 0 is set during the timed

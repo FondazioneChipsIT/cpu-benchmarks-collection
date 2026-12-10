@@ -14,3 +14,6 @@
 	path = benchmarks/deps/embench-dsp
 	url = https://github.com/embench/embench-dsp.git
 	branch = rc1
+[submodule "benchmarks/deps/coremark-pro"]
+	path = benchmarks/deps/coremark-pro
+	url = https://github.com/eembc/coremark-pro.git

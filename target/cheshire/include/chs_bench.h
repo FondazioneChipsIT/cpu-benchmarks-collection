@@ -16,6 +16,7 @@
 
 #include "dif/clint.h"
 #include "regs/cheshire.h"
+#include "util.h"
 
 static inline uint64_t chs_bench_core_freq(void) {
 #ifdef CHS_CORE_FREQ

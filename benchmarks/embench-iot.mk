@@ -1,38 +1,17 @@
-# benchmarks/riscv-tests/benchmark.mk
+# Embench IoT 2.0: the benchmarks and the common support from the submodule,
+# the board support from the platform port
 
-# List of sub-benchmarks
-base_bmarks = \
-	aha-mont64     \
-	crc32	       \
-	cubic	       \
-	edn	       \
-	huffbench      \
-	matmult-int    \
-	md5sum	       \
-	minver	       \
-	nbody	       \
-	nettle-aes     \
-	nettle-sha256  \
-	nsichneu       \
-	picojpeg       \
-	primecount     \
-	qrduino	       \
-	sglib-combined \
-	slre	       \
-	st	       \
-	statemate      \
-	tarfind	       \
-	ud	       
+bmarks := $(notdir $(wildcard $(BENCH_DIR)/src/*))
 
-bmarks := $(base_bmarks)
+# Global scale factor and warm-up iterations (Embench defaults: 1 and 1)
+EMBENCH_GSF    ?= 1
+EMBENCH_WARMUP ?= 1
 
-# Function to resolve sources for a given benchmark name
 define get-bmark-srcs
 $(wildcard $(BENCH_DIR)/src/$(1)/*.c)
 endef
 
-# Include paths
-BENCH_INCLUDES := \
-	$(addprefix -I$(BENCH_DIR)/benchmarks/, $(bmarks))
-
-BENCH_CFLAGS := -DCPU_MHZ=50
+BENCH_COMMON_SRCS := $(BENCH_DIR)/support/main.c $(BENCH_DIR)/support/beebsc.c
+BENCH_INCLUDES    := -I$(BENCH_DIR)/support
+BENCH_CFLAGS      := -std=gnu17 -DHAVE_BOARDSUPPORT_H \
+                     -DGLOBAL_SCALE_FACTOR=$(EMBENCH_GSF) -DWARMUP_HEAT=$(EMBENCH_WARMUP)

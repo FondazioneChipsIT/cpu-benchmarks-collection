@@ -1,0 +1,25 @@
+SPDX-License-Identifier: CC-BY-SA-4.0 OR BSD-2-Clause
+build-type: test-program
+cflags:
+- ${UBSAN_FLAGS}
+copyrights:
+- Copyright (C) 2026 Chips-IT
+cppflags: []
+cxxflags: []
+enabled-by: MAGIA_ELF_TEST_OMP_AXPY_DMA
+features: c cprogram
+includes: []
+ldflags: []
+links: []
+source:
+- testsuites/samples/test_omp_axpy_dma/init.c
+- testsuites/samples/test_omp_axpy_dma/magia_elf.c
+stlib: []
+target: testsuites/samples/test_omp_axpy_dma.exe
+type: build
+use-after:
+- openmptargetmagia
+- magia_api
+- magia_elf_loader
+- ubsanmin
+use-before: []

@@ -26,8 +26,9 @@ lines are added or removed in the source file, unlike the line number.
 
 Usage: gen_magia_omp_entries.py OUTPUT_HEADER [MAGIA_ELF]
 Called by benchmarks/rtems-bsp.mk (GEN_OMP_ENTRIES) once per OpenMP sample
-(test_omp_offload, test_omp_axpy, test_omp_matvec, test_omp_gesummv,
-test_omp_mathf), with the header in the sample directory.
+(test_omp_offload, test_omp_axpy, test_omp_axpy_dma, test_omp_matvec,
+test_omp_gesummv, test_omp_gesummv_dma, test_omp_mathf), with the header in
+the sample directory.
 Without MAGIA_ELF (or with an empty one) a header without kernels is written.
 The output is rewritten only when its content changes.
 """

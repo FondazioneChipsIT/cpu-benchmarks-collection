@@ -51,9 +51,13 @@ links:
 - role: build-dependency
   uid: test_omp_axpy
 - role: build-dependency
+  uid: test_omp_axpy_dma
+- role: build-dependency
   uid: test_omp_matvec
 - role: build-dependency
   uid: test_omp_gesummv
+- role: build-dependency
+  uid: test_omp_gesummv_dma
 - role: build-dependency
   uid: test_omp_mathf
 - role: build-dependency

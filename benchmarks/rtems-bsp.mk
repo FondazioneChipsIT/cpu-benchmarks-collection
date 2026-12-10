@@ -27,7 +27,7 @@ MAGIA_ELF_ABS    := $(call magia_abs,$(MAGIA_ELF))
 MAGIA_BIN_DIR_ABS:= $(call magia_abs,$(MAGIA_BIN_DIR))
 
 # OpenMP samples (ports/rtems/test_omp_<X>), host of the magia-sdk test_omp_<X>
-OMP_SAMPLES      := offload axpy matvec gesummv mathf
+OMP_SAMPLES      := offload axpy axpy_dma matvec gesummv gesummv_dma mathf
 # ELF of test_omp_<X>: MAGIA_ELF if it is test_omp_<X>, else <MAGIA_BIN_DIR>/test_omp_<X>
 # if it exists, else empty (same choice as optmagiaelfpath.yml)
 omp_elf           = $(firstword $(if $(filter test_omp_$(1),$(notdir $(MAGIA_ELF_ABS))),$(MAGIA_ELF_ABS)) \

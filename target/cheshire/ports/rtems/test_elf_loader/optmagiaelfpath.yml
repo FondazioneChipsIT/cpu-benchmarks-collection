@@ -22,7 +22,7 @@ actions:
     # test_omp_<X> runs MAGIA_ELF_PATH if it is test_omp_<X>, else
     # <MAGIA_BIN_DIR>/test_omp_<X>.  Same choice as omp_elf in rtems-bsp.mk.
     images = {"test_elf_loader": elf}
-    for x in ("offload", "axpy", "matvec", "gesummv", "mathf"):
+    for x in ("offload", "axpy", "axpy_dma", "matvec", "gesummv", "gesummv_dma", "mathf"):
         test = "test_omp_" + x
         candidate = os.path.join(bin_dir, test) if bin_dir else ""
         if elf and os.path.basename(elf) == test:

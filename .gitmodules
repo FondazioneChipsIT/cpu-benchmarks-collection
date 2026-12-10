@@ -10,3 +10,7 @@
 [submodule "benchmarks/deps/stream"]
 	path = benchmarks/deps/stream
 	url = https://github.com/jeffhammond/STREAM.git
+[submodule "benchmarks/deps/embench-dsp"]
+	path = benchmarks/deps/embench-dsp
+	url = https://github.com/embench/embench-dsp.git
+	branch = rc1

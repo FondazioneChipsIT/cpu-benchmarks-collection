@@ -131,9 +131,9 @@ void
 portable_init(core_portable *p, int *argc, char *argv[])
 {
 
-    ee_u32 rtc_freq = *reg32(&__base_regs, CHESHIRE_RTC_FREQ_REG_OFFSET);
+    ee_u32 rtc_freq = CHS_REGS->rtc_freq.f.ref_freq;
     ee_u64 reset_freq = clint_get_core_freq(rtc_freq, 2500);
-    uart_init(&__base_uart, reset_freq, __BOOT_BAUDRATE);
+    uart_init(&__uart_base_addr__, reset_freq, __BOOT_BAUDRATE);
 
     (void)argc; // prevent unused warning
     (void)argv; // prevent unused warning

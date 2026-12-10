@@ -29,7 +29,7 @@ static uint64_t core_freq = 0;
 
 double mysecond() {
     if (core_freq == 0) {
-        uint32_t rtc_freq = *reg32(&__base_regs, CHESHIRE_RTC_FREQ_REG_OFFSET);
+        uint32_t rtc_freq = CHS_REGS->rtc_freq.f.ref_freq;
         core_freq = clint_get_core_freq(rtc_freq, 2500);
     }
     uint64_t cycles = get_mcycle();

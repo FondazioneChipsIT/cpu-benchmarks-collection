@@ -29,3 +29,5 @@ BENCH_INCLUDES := \
 	-I$(BENCH_COMMON_DIR) \
 	-I$(BENCH_DIR)/env \
 	$(addprefix -I$(BENCH_DIR)/benchmarks/, $(bmarks))
+
+BENCH_CFLAGS := -std=gnu17 -include printf.h -Wl,--wrap=main -Wl,-u,memcpy -Wl,-u,memset

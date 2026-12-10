@@ -12,30 +12,32 @@
 #ifndef CHS_BENCH_H
 #define CHS_BENCH_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "dif/clint.h"
 #include "regs/cheshire.h"
-#include "util.h"
+
+#define CHS_BENCH_REGS ((volatile cheshire__regs_t *)offsetof(cheshire_t, regs))
 
 static inline uint64_t chs_bench_core_freq(void) {
 #ifdef CHS_CORE_FREQ
     return CHS_CORE_FREQ;
 #else
-    uint32_t rtc_freq = CHS_REGS->rtc_freq.f.ref_freq;
+    uint32_t rtc_freq = CHS_BENCH_REGS->rtc_freq.f.ref_freq;
     return clint_get_core_freq(rtc_freq, 2500);
 #endif
 }
 
 static inline void chs_bench_roi_begin(void) {
 #ifdef CHS_ROI_SCRATCH
-    CHS_REGS->scratch[CHS_ROI_SCRATCH].w = 1;
+    CHS_BENCH_REGS->scratch[CHS_ROI_SCRATCH].w = 1;
 #endif
 }
 
 static inline void chs_bench_roi_end(void) {
 #ifdef CHS_ROI_SCRATCH
-    CHS_REGS->scratch[CHS_ROI_SCRATCH].w = 0;
+    CHS_BENCH_REGS->scratch[CHS_ROI_SCRATCH].w = 0;
 #endif
 }
 

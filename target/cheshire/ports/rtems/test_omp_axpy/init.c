@@ -135,11 +135,15 @@ static struct __tgt_target_table *table;
 #define ALPHA 1.0f
 
 /* HERO apps/omp/common/utils.h: same generator and seed as axpy_main.c */
-static int global_seed = 2048;
+/*
+ * Unsigned state: the multiplication wraps modulo 2^32 (with int it overflows,
+ * undefined behaviour). Same bits as the int version, so the same sequence.
+ */
+static unsigned int global_seed = 2048;
 static int fast_rand( void )
 {
-  global_seed = ( 214013 * global_seed + 2531011 );
-  return ( global_seed >> 16 ) & 0x7FFF;
+  global_seed = ( 214013u * global_seed + 2531011u );
+  return (int) ( ( global_seed >> 16 ) & 0x7FFF );
 }
 
 /* Inputs, never written by the device: used for the host reference */

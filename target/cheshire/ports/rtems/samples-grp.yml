@@ -61,6 +61,8 @@ links:
 - role: build-dependency
   uid: test_omp_mathf
 - role: build-dependency
+  uid: test_omp_host_ptr
+- role: build-dependency
   uid: unlimited
 type: build
 use-after:

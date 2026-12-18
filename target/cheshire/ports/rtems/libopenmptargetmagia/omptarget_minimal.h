@@ -6,6 +6,13 @@
  * callers. RTEMS has no libomptarget, so the types, return codes and the
  * __tgt_rtl_* plugin interface are declared here. Usable from C and C++.
  *
+ * The data structures follow LLVM 23: the offload entry has the layout of
+ * llvm::offloading::EntryTy (llvm/Frontend/Offloading/Utility.h), the image
+ * and descriptor types are those of offload/include/Shared/APITypes.h. The
+ * plugin interface is still the LLVM <= 16 C one (__tgt_rtl_*), as in HERO:
+ * LLVM 23 has no C plugin interface, its plugins are C++ classes linked
+ * into libomptarget, which does not exist on RTEMS.
+ *
  * Copyright (C) 2026 Chips-IT
  */
 
@@ -50,15 +57,48 @@ enum TargetAllocTy {
   TARGET_ALLOC_DEFAULT
 };
 
-/// This struct is a record of an entry point or global. For a function
-/// entry point the size is expected to be zero
+/*
+ * Values of __tgt_offload_entry.Kind (llvm::object::OffloadKind,
+ * llvm/Object/OffloadBinary.h) and of .Version (EntryTy). libomptarget only
+ * handles OFK_OpenMP entries; Reserved is always 0 (a non-zero value marks
+ * the LLVM <= 19 layout, whose first field was the address).
+ */
+#define OFK_OpenMP (1u)
+#define OMP_OFFLOAD_ENTRY_VERSION (1u)
+
+/*
+ * Record of a kernel or global to be registered with the offloading runtime:
+ * llvm::offloading::EntryTy of LLVM 23, as emitted by clang in section
+ * "llvm_offload_entries". For a kernel Size is 0 and Address is the host
+ * region id (a unique host address); the device table returned by
+ * __tgt_rtl_load_binary has the device address of the kernel instead.
+ * 56 bytes on the RV64 host (LP64), 48 bytes on the RV32 device (ILP32,
+ * magia-sdk omp/include/omp_offload_entries.h).
+ */
 struct __tgt_offload_entry {
-  void *addr;       // Pointer to the offload entry info (function or global)
-  char *name;       // Name of the function or global
-  size_t size;      // Size of the entry info (0 if it is a function)
-  int32_t flags;    // Flags associated with the entry, e.g. 'link'.
-  int32_t reserved; // Reserved, to be used by the runtime library.
+  uint64_t Reserved;  // always 0
+  uint16_t Version;   // OMP_OFFLOAD_ENTRY_VERSION
+  uint16_t Kind;      // OFK_OpenMP
+  uint32_t Flags;     // OMP_DECLARE_TARGET_* (0 for a kernel)
+  void *Address;      // host: region id or global, device: device address
+  char *SymbolName;   // name of the symbol in the device image
+  uint64_t Size;      // 0 for a kernel, size in bytes for a global
+  uint64_t Data;      // extra data (OMP_REGISTER_REQUIRES flags, ...)
+  void *AuxAddr;      // extra pointer, usually NULL
 };
+
+#ifdef __cplusplus
+#define OMPTARGET_MINIMAL_ASSERT static_assert
+#else
+#define OMPTARGET_MINIMAL_ASSERT _Static_assert
+#endif
+OMPTARGET_MINIMAL_ASSERT(offsetof(struct __tgt_offload_entry, Address) == 16 &&
+                         offsetof(struct __tgt_offload_entry, Size) ==
+                             16 + 2 * sizeof(void *) &&
+                         sizeof(struct __tgt_offload_entry) ==
+                             (sizeof(void *) == 8 ? 56 : 48),
+                         "__tgt_offload_entry differs from llvm::offloading::EntryTy");
+#undef OMPTARGET_MINIMAL_ASSERT
 
 /// This struct is a record of the device image information
 struct __tgt_device_image {
@@ -66,6 +106,16 @@ struct __tgt_device_image {
   void *ImageEnd;                           // Pointer to the target code end
   struct __tgt_offload_entry *EntriesBegin; // Begin of table with all target entries
   struct __tgt_offload_entry *EntriesEnd;   // End of table (non inclusive)
+};
+
+/// This struct is a record of all the host code that may be offloaded to a
+/// target: what the linker-wrapper builds for __tgt_register_lib. Not used by
+/// the plugin; on RTEMS the callers of __tgt_rtl_* play libomptarget.
+struct __tgt_bin_desc {
+  int32_t NumDeviceImages;                      // Number of device images
+  struct __tgt_device_image *DeviceImages;      // Array of device images
+  struct __tgt_offload_entry *HostEntriesBegin; // Begin of table with all host entries
+  struct __tgt_offload_entry *HostEntriesEnd;   // End of table (non inclusive)
 };
 
 /// This struct contains the offload entries identified by the target runtime
@@ -88,11 +138,13 @@ int32_t __tgt_rtl_number_of_devices(void);
 int32_t __tgt_rtl_init_device(int32_t device_id);
 
 /*
- * Resolves every host entry of image in the MAGIA ELF .symtab (exact name
- * first, then OpenMP kernel suffix, e.g. "_l28"), loads the ELF in the L2 and
+ * Resolves every OpenMP host entry of image in the MAGIA ELF .symtab (exact
+ * name first, then OpenMP kernel suffix, e.g. "_l28"), loads the ELF in the L2 and
  * enables the MAGIA fetch. All or nothing: returns NULL, without starting
- * MAGIA, if any entry is missing. The returned table has the device address
- * of each host entry, in the same order. Only one image can be loaded.
+ * MAGIA, if any entry is missing or not in the LLVM 23 layout (Reserved 0,
+ * Version 1). The returned table has the device address of each host entry,
+ * in the same order; entries of another Kind are copied unchanged.
+ * Only one image can be loaded.
  * Must be called AFTER __tgt_rtl_init_device (mailboxes before fetch enable).
  */
 struct __tgt_target_table *__tgt_rtl_load_binary(int32_t device_id,

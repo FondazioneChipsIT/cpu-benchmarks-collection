@@ -63,6 +63,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <rtems/magia/omptarget_minimal.h>
+#include <rtems/magia/omptarget_utils.h>   /* omptarget_build_kernel_entries */
 #include <rtems/magia/magia_api.h>   /* MAGIA_OMP_SHARED */
 
 /* Generated at build time from the MAGIA ELF by gen_magia_omp_entries.py */
@@ -102,17 +103,6 @@ _Static_assert( sizeof( region_names ) / sizeof( region_names[ 0 ] ) == K_USED,
 static char region_ids[ K_USED ];
 static struct __tgt_offload_entry host_entries[ K_USED ];
 
-static void build_host_entries( void )
-{
-  for ( size_t i = 0; i < K_USED; i++ ) {
-    host_entries[ i ].addr = &region_ids[ i ];
-    host_entries[ i ].name = (char *) region_names[ i ];
-    host_entries[ i ].size = 0;       /* function entry */
-    host_entries[ i ].flags = 0;
-    host_entries[ i ].reserved = 0;
-  }
-}
-
 // ===========================================================================
 // PART 2 - the "host program": main.c, run on both devices. The
 // __tgt_rtl_* calls are the ones libomptarget would make for the #pragma of
@@ -130,7 +120,7 @@ static const int32_t devices[] = { MAGIADEV_MEMCPY, MAGIADEV_SHMMEM };
 
 static struct __tgt_target_table *table;
 
-#define ENTRY(k) (table->EntriesBegin[(k)].addr)
+#define ENTRY(k) (table->EntriesBegin[(k)].Address)
 
 #define HEIGHT  16        /* main.c default */
 #define WIDTH   HEIGHT
@@ -331,7 +321,7 @@ static rtems_task Init( rtems_task_argument ignored )
 
   TEST_BEGIN();
 
-  build_host_entries();
+  omptarget_build_kernel_entries( host_entries, region_ids, region_names, K_USED );
 
   if ( REGIONS_IN_ELF != K_USED ) {
     /* no TEST_END(): "*** END OF TEST" means success for the RTEMS tester */

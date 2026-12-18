@@ -29,7 +29,9 @@
 /*
  * libopenmptargetmagia: OpenMP target plugin (libomptarget RTL) for MAGIA,
  * the RTEMS counterpart of the HERO plugin (HERO2 plugins/hero/rtl.cpp).
- * Each __tgt_rtl_* function wraps the libmagiaapi host API.
+ * Each __tgt_rtl_* function wraps the libmagiaapi host API. The interface is
+ * the LLVM <= 16 C one, the offload entries have the LLVM 23 layout
+ * (omptarget_minimal.h).
  *
  * Built as C++ without exceptions and RTTI (see libopenmptargetmagia.yml):
  * keep it free of the C++ runtime, so that C programs can link it with gcc.
@@ -137,35 +139,49 @@ static bool valid_size(int64_t size)
 }
 
 /*
- * In HERO: satisfy_requested_symbols (rtl.cpp:106). Looks up the host entry
- * in the MAGIA .symtab by exact name, as HERO does, then as OpenMP kernel
- * suffix (the RTEMS host is not built by the HERO clang, so the full name may
- * be unknown). Fills dev with the host entry and the device address.
+ * In HERO: satisfy_requested_symbols (rtl.cpp:106); in LLVM 23: the
+ * translation table loop of PluginManager.cpp (get_function for a kernel).
+ * The entry must have the LLVM 23 layout (Reserved 0, Version 1). An entry of
+ * another Kind is copied unchanged, as libomptarget ignores it. An OpenMP
+ * entry is looked up in the MAGIA .symtab by exact name, as HERO and
+ * libomptarget do, then as OpenMP kernel suffix (the RTEMS host is not built
+ * by clang, so the full name may be unknown). Fills dev with the host entry
+ * and the device address.
  */
 static int resolve_entry(const uint8_t *elf, size_t size,
                          const __tgt_offload_entry *host, __tgt_offload_entry *dev)
 {
   magia_elf_sym_t sym;
 
-  if (host->addr == nullptr || host->name == nullptr) {
+  if (host->Reserved != 0 || host->Version != OMP_OFFLOAD_ENTRY_VERSION) {
+    printf("[host] FAIL: entry not in the LLVM 23 layout (reserved 0x%016" PRIx64
+           ", version %u)\n", host->Reserved, (unsigned)host->Version);
+    return -1;
+  }
+  if (host->Kind != OFK_OpenMP) {
+    *dev = *host;
+    return 0;
+  }
+  if (host->Address == nullptr || host->SymbolName == nullptr) {
     printf("[host] FAIL: invalid host entry\n");
     return -1;
   }
-  if (magia_elf_find_symbol(elf, size, host->name, &sym) != 0 &&
-      magia_elf_find_omp_kernel(elf, size, host->name, &sym) != 0) {
+  if (magia_elf_find_symbol(elf, size, host->SymbolName, &sym) != 0 &&
+      magia_elf_find_omp_kernel(elf, size, host->SymbolName, &sym) != 0) {
     printf("[host] FAIL: entry %s not found (or ambiguous) in the MAGIA ELF\n",
-           host->name);
+           host->SymbolName);
     return -1;
   }
-  // Only functions (size 0), inside the L2: their address is a mailbox word
-  if (host->size != 0 || sym.value < MAGIA_L2_START || sym.value > MAGIA_L2_END) {
+  // Only kernels (Size 0), inside the L2: their address is a mailbox word.
+  // Globals (declare target, Size != 0) are not supported yet.
+  if (host->Size != 0 || sym.value < MAGIA_L2_START || sym.value > MAGIA_L2_END) {
     printf("[host] FAIL: entry %s at 0x%08" PRIx64 " is not a MAGIA kernel\n",
-           host->name, sym.value);
+           host->SymbolName, sym.value);
     return -1;
   }
   *dev = *host;
-  dev->addr = (void *)(uintptr_t)sym.value;
-  printf("[host]   %s -> 0x%08" PRIx64 " %s\n", host->name, sym.value, sym.name);
+  dev->Address = (void *)(uintptr_t)sym.value;
+  printf("[host]   %s -> 0x%08" PRIx64 " %s\n", host->SymbolName, sym.value, sym.name);
   return 0;
 }
 

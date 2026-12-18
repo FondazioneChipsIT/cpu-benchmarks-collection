@@ -70,6 +70,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <rtems/magia/omptarget_minimal.h>
+#include <rtems/magia/omptarget_utils.h>   /* omptarget_build_kernel_entries */
 #include <rtems/magia/magia_api.h>   /* MAGIA_OMP_SHARED */
 
 /* Generated at build time from the MAGIA ELF by gen_magia_omp_entries.py */
@@ -105,17 +106,6 @@ _Static_assert( sizeof( region_names ) / sizeof( region_names[ 0 ] ) == REGION_C
 
 static char region_ids[ REGION_COUNT ];
 static struct __tgt_offload_entry host_entries[ REGION_COUNT ];
-
-static void build_host_entries( void )
-{
-  for ( size_t i = 0; i < REGION_COUNT; i++ ) {
-    host_entries[ i ].addr = &region_ids[ i ];
-    host_entries[ i ].name = (char *) region_names[ i ];
-    host_entries[ i ].size = 0;       /* function entry */
-    host_entries[ i ].flags = 0;
-    host_entries[ i ].reserved = 0;
-  }
-}
 
 // host_ptr() has a single target region:
 //   map(to: desc) firstprivate(d, k, f)
@@ -222,7 +212,7 @@ static const int32_t devices[] = { MAGIADEV_MEMCPY, MAGIADEV_SHMMEM };
 
 static struct __tgt_target_table *table;
 
-#define ENTRY(k) (table->EntriesBegin[(k)].addr)
+#define ENTRY(k) (table->EntriesBegin[(k)].Address)
 
 /* firstprivate float: the argument is the value itself, as a 32-bit word */
 static void *float_arg( float f )
@@ -440,7 +430,7 @@ static rtems_task Init( rtems_task_argument ignored )
 
   TEST_BEGIN();
 
-  build_host_entries();
+  omptarget_build_kernel_entries( host_entries, region_ids, region_names, REGION_COUNT );
 
   if ( REGIONS_IN_ELF != K_USED ) {
     /* no TEST_END(): "*** END OF TEST" means success for the RTEMS tester */

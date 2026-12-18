@@ -15,6 +15,7 @@ install:
 - destination: ${BSP_INCLUDEDIR}/rtems/magia
   source:
   - cpukit/include/rtems/magia/omptarget_minimal.h
+  - cpukit/include/rtems/magia/omptarget_utils.h
 install-path: ${BSP_LIBDIR}
 links: []
 source:

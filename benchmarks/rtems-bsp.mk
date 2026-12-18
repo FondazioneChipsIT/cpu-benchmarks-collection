@@ -194,6 +194,8 @@ ifneq ($(wildcard $(BSP_DIR)/test_fetch_enable),)
 		$(RTEMS_DIR)/cpukit/libopenmptargetmagia/rtl.cpp
 	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/omptarget_minimal.h \
 		$(RTEMS_DIR)/cpukit/include/rtems/magia/omptarget_minimal.h
+	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/omptarget_utils.h \
+		$(RTEMS_DIR)/cpukit/include/rtems/magia/omptarget_utils.h
 	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/libopenmptargetmagia.yml \
 		$(RTEMS_DIR)/spec/build/cpukit/libopenmptargetmagia.yml
 	@echo "[BSP] Copying ubsanmin (minimal UBSan runtime) and option UBSAN_FLAGS into RTEMS cpukit..."

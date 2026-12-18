@@ -62,6 +62,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <rtems/magia/omptarget_minimal.h>
+#include <rtems/magia/omptarget_utils.h>   /* omptarget_build_kernel_entries */
 #include <rtems/magia/magia_api.h>   /* MAGIA_OMP_SHARED */
 
 /* Generated at build time from the MAGIA ELF by gen_magia_omp_entries.py */
@@ -98,17 +99,6 @@ _Static_assert( sizeof( region_names ) / sizeof( region_names[ 0 ] ) == REGION_C
 static char region_ids[ REGION_COUNT ];
 static struct __tgt_offload_entry host_entries[ REGION_COUNT ];
 
-static void build_host_entries( void )
-{
-  for ( size_t i = 0; i < REGION_COUNT; i++ ) {
-    host_entries[ i ].addr = &region_ids[ i ];
-    host_entries[ i ].name = (char *) region_names[ i ];
-    host_entries[ i ].size = 0;       /* function entry */
-    host_entries[ i ].flags = 0;
-    host_entries[ i ].reserved = 0;
-  }
-}
-
 // axpy() has a single target region: map(to: x_phys, y_phys, alpha, n)
 enum { K_AXPY, K_USED };
 
@@ -129,7 +119,7 @@ static const int32_t devices[] = { MAGIADEV_MEMCPY, MAGIADEV_SHMMEM };
 
 static struct __tgt_target_table *table;
 
-#define ENTRY(k) (table->EntriesBegin[(k)].addr)
+#define ENTRY(k) (table->EntriesBegin[(k)].Address)
 
 #define N     ( 64 * 8 )   /* axpy_main.c default */
 #define ALPHA 1.0f
@@ -317,7 +307,7 @@ static rtems_task Init( rtems_task_argument ignored )
 
   TEST_BEGIN();
 
-  build_host_entries();
+  omptarget_build_kernel_entries( host_entries, region_ids, region_names, REGION_COUNT );
 
   if ( REGIONS_IN_ELF != K_USED ) {
     /* no TEST_END(): "*** END OF TEST" means success for the RTEMS tester */

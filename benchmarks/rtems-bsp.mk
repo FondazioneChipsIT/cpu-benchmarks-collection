@@ -192,6 +192,14 @@ ifneq ($(wildcard $(BSP_DIR)/test_fetch_enable),)
 	@echo "[BSP] Copying openmptargetmagia static library into RTEMS cpukit..."
 	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/rtl.cpp \
 		$(RTEMS_DIR)/cpukit/libopenmptargetmagia/rtl.cpp
+	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/PluginInterface.cpp \
+		$(RTEMS_DIR)/cpukit/libopenmptargetmagia/PluginInterface.cpp
+	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/PluginInterface.h \
+		$(RTEMS_DIR)/cpukit/libopenmptargetmagia/PluginInterface.h
+	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/magia_plugin.cpp \
+		$(RTEMS_DIR)/cpukit/libopenmptargetmagia/magia_plugin.cpp
+	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/magia_plugin.h \
+		$(RTEMS_DIR)/cpukit/libopenmptargetmagia/magia_plugin.h
 	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/omptarget_minimal.h \
 		$(RTEMS_DIR)/cpukit/include/rtems/magia/omptarget_minimal.h
 	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/omptarget_utils.h \

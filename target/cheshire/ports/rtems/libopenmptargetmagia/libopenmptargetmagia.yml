@@ -19,6 +19,8 @@ install:
 install-path: ${BSP_LIBDIR}
 links: []
 source:
+- cpukit/libopenmptargetmagia/PluginInterface.cpp
+- cpukit/libopenmptargetmagia/magia_plugin.cpp
 - cpukit/libopenmptargetmagia/rtl.cpp
 target: openmptargetmagia
 type: build

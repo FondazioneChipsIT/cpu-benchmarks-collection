@@ -11,7 +11,9 @@
  * and descriptor types are those of offload/include/Shared/APITypes.h. The
  * plugin interface is still the LLVM <= 16 C one (__tgt_rtl_*), as in HERO:
  * LLVM 23 has no C plugin interface, its plugins are C++ classes linked
- * into libomptarget, which does not exist on RTEMS.
+ * into libomptarget, which does not exist on RTEMS. The MAGIA plugin is
+ * built with those classes (PluginInterface.h, magia_plugin.cpp), and the
+ * __tgt_rtl_* functions (rtl.cpp) forward to them.
  *
  * Copyright (C) 2026 Chips-IT
  */
@@ -70,8 +72,10 @@ enum TargetAllocTy {
  * Record of a kernel or global to be registered with the offloading runtime:
  * llvm::offloading::EntryTy of LLVM 23, as emitted by clang in section
  * "llvm_offload_entries". For a kernel Size is 0 and Address is the host
- * region id (a unique host address); the device table returned by
- * __tgt_rtl_load_binary has the device address of the kernel instead.
+ * region id (a unique host address); in the device table returned by
+ * __tgt_rtl_load_binary Address is the plugin kernel object (as in LLVM 23,
+ * not the device address of the kernel), to be passed to
+ * __tgt_rtl_run_target_region.
  * 56 bytes on the RV64 host (LP64), 48 bytes on the RV32 device (ILP32,
  * magia-sdk omp/include/omp_offload_entries.h).
  */
@@ -124,6 +128,12 @@ struct __tgt_target_table {
   struct __tgt_offload_entry *EntriesEnd;   // End of the table with all the entries (non inclusive)
 };
 
+/// Handle of an image loaded by the plugin (APITypes.h): returned by
+/// GenericPluginTy::load_binary, passed to get_function / get_global
+struct __tgt_device_binary {
+  uintptr_t handle;
+};
+
 /* ---- Plugin interface (omptargetplugin.h) -------------------------------- */
 
 /* 1 if image is a little-endian RISC-V ELF (e_machine 243), 0 otherwise */
@@ -138,13 +148,16 @@ int32_t __tgt_rtl_number_of_devices(void);
 int32_t __tgt_rtl_init_device(int32_t device_id);
 
 /*
- * Resolves every OpenMP host entry of image in the MAGIA ELF .symtab (exact
- * name first, then OpenMP kernel suffix, e.g. "_l28"), loads the ELF in the L2 and
- * enables the MAGIA fetch. All or nothing: returns NULL, without starting
- * MAGIA, if any entry is missing or not in the LLVM 23 layout (Reserved 0,
- * Version 1). The returned table has the device address of each host entry,
- * in the same order; entries of another Kind are copied unchanged.
- * Only one image can be loaded.
+ * Checks that every host entry of image has the LLVM 23 layout (Reserved 0,
+ * Version 1), loads the ELF in the L2 and enables the MAGIA fetch, then
+ * resolves every OpenMP host entry in the MAGIA ELF .symtab (exact name
+ * first, then OpenMP kernel suffix, e.g. "_l28"), in this order as in LLVM 23.
+ * Returns NULL if the layout is wrong (MAGIA not started) or if an entry is
+ * missing (MAGIA already started: __tgt_rtl_deinit_device stops it). In the
+ * returned table each OpenMP host entry has the kernel object as Address, in
+ * the same order; entries of another Kind are copied unchanged. Only one
+ * image can be loaded: a later load of the same image (other device) returns
+ * the same table.
  * Must be called AFTER __tgt_rtl_init_device (mailboxes before fetch enable).
  */
 struct __tgt_target_table *__tgt_rtl_load_binary(int32_t device_id,
@@ -171,7 +184,8 @@ int32_t __tgt_rtl_data_retrieve(int32_t device_id, void *hst_ptr, void *tgt_ptr,
                                 int64_t size);
 
 /*
- * tgt_entry_ptr: device address of the kernel wrapper.
+ * tgt_entry_ptr: Address of the kernel entry in the table of
+ * __tgt_rtl_load_binary (the plugin kernel object).
  * tgt_args[i] + tgt_offsets[i]: device address of the i-th argument.
  */
 int32_t __tgt_rtl_run_target_team_region(int32_t device_id, void *tgt_entry_ptr,

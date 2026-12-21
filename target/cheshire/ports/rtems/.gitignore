@@ -6,5 +6,6 @@ install/
 toolchain/compiler-strict/
 toolchain/rsb-strict/
 toolchain/compiler-strict-build.log
+toolchain/llvm-23/
 .cpu_freq_*
 *.gen.dts

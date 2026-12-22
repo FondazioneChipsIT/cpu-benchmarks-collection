@@ -79,6 +79,10 @@ links:
 - role: build-dependency
   uid: test_ompc_globals
 - role: build-dependency
+  uid: test_ompc_implicit_ptr
+- role: build-dependency
+  uid: test_ompc_axpy_implicit
+- role: build-dependency
   uid: unlimited
 type: build
 use-after:

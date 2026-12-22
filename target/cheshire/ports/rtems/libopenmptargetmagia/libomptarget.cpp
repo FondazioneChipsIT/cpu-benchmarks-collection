@@ -47,10 +47,13 @@
  *     (use_device_ptr / use_device_addr), PRIVATE, LITERAL, PRESENT,
  *     IMPLICIT, CLOSE, OMPX_HOLD (no hold semantics), ATTACH only when the
  *     pointer itself is not mapped (no-op, see attach());
+ *   - PTR_AND_OBJ only for a pointer used in a target region without a map
+ *     clause: the kernel gets the device address of the data it points to
+ *     (see pointerArg());
  *   - omp_get_num_devices and the other device routines of <rtems/magia/omp.h>.
- * Not supported yet (fatal error): PTR_AND_OBJ, MEMBER_OF (struct members),
- * attachment to a mapped pointer, NON_CONTIG, user-defined mappers, nowait,
- * declare target link / indirect.
+ * Not supported yet (fatal error): any other PTR_AND_OBJ, MEMBER_OF (struct
+ * members), attachment to a mapped pointer, NON_CONTIG, user-defined mappers,
+ * nowait, declare target link / indirect.
  *
  * The device side goes through the __tgt_rtl_* layer (rtl.cpp), which also
  * builds the device table from the host entries.
@@ -292,6 +295,45 @@ void attach(int32_t Device, void *Base, int64_t Size) {
           " not supported", Base, Device);
 }
 
+/*
+ * Map type of a pointer used in a target region without a map clause
+ * (implicitly firstprivate). Clang passes the pointer by reference: with the
+ * mixed data model (patch 0003) a capture is passed by value only if it fits
+ * the 32-bit device uintptr, and the host pointer has 64 bits. The entry is
+ * &p, &p, sizeof(p), TO | PTR_AND_OBJ | TARGET_PARAM | IMPLICIT (0x231).
+ * The device kernel, whose pointers fit, reads p by value from its slot.
+ * An explicit firstprivate(p) is a LITERAL instead: p keeps its host value.
+ */
+constexpr uint64_t PointerArgType = OMP_TGT_MAPTYPE_TO |
+                                    OMP_TGT_MAPTYPE_PTR_AND_OBJ |
+                                    OMP_TGT_MAPTYPE_TARGET_PARAM;
+
+bool isPointerArg(int64_t Type) {
+  return ((uint64_t)Type & ~(uint64_t)OMP_TGT_MAPTYPE_IMPLICIT) == PointerArgType;
+}
+
+/*
+ * Kernel argument of a pointer entry (see PointerArgType): the value of the
+ * host pointer p at Base, translated to the device address of the data it
+ * points to (OpenMP: the pointer is treated as a zero-length array section,
+ * corresponding-pointer-initialization). p may point inside a mapping, or
+ * one past its end. If the data is not mapped, p is passed unchanged, as
+ * upstream: the device sees its low 32 bits.
+ */
+uintptr_t pointerArg(int32_t Device, void *Base, void *Begin, int64_t Size,
+                     uint32_t I) {
+  void *P;
+
+  if (Base != Begin || Size != (int64_t)sizeof(P))
+    fatal("pointer argument %" PRIu32 " at %p: unexpected entry (begin %p, %" PRId64
+          " bytes)", I, Base, Begin, Size);
+  memcpy(&P, Base, sizeof(P));
+  MappingTy *M = lookup(Device, P, 0);
+  if (M == nullptr)
+    return (uintptr_t)P;
+  return M->TgtBegin + ((uintptr_t)P - M->HstBegin);
+}
+
 /* Device table entry (plugin kernel object) of the region id HostPtr */
 void *findKernel(const void *HostPtr) {
   const __tgt_offload_entry *Begin = State.Image.EntriesBegin;
@@ -515,9 +557,21 @@ int __tgt_target_kernel(ident_t *Loc, int64_t DeviceId, int32_t NumTeams,
     void *Hst = KA->ArgPtrs[I];
     uintptr_t Tgt;
 
-    checkMapType(Type, (const void *const *)KA->ArgMappers, (int32_t)I);
+    // PTR_AND_OBJ is accepted here only for a pointer entry
+    checkMapType(isPointerArg(Type) ? Type & ~OMP_TGT_MAPTYPE_PTR_AND_OBJ : Type,
+                 (const void *const *)KA->ArgMappers, (int32_t)I);
     if (Type & OMP_TGT_MAPTYPE_ATTACH) {
       attach(Device, KA->ArgBasePtrs[I], KA->ArgSizes[I]);
+      continue;
+    }
+    if (isPointerArg(Type)) {
+      // translated pointer value, passed in the slot: no offset
+      if (NumTgtArgs == MaxKernelArgs)
+        fatal("more than %" PRIu32 " kernel arguments", MaxKernelArgs);
+      Tgt = pointerArg(Device, KA->ArgBasePtrs[I], Hst, KA->ArgSizes[I], I);
+      TgtArgs[NumTgtArgs] = (void *)Tgt;
+      TgtOffsets[NumTgtArgs] = 0;
+      NumTgtArgs++;
       continue;
     }
     if (Type & OMP_TGT_MAPTYPE_LITERAL) {
@@ -554,11 +608,13 @@ int __tgt_target_kernel(ident_t *Loc, int64_t DeviceId, int32_t NumTeams,
                                        KA->Tripcount) != OFFLOAD_SUCCESS)
     fatal("target region %p on device %" PRId32 " failed", HostPtr, Device);
 
-  // Unmap in reverse order; the private copies are not copied back
+  // Unmap in reverse order; the private copies are not copied back, the
+  // pointer entries mapped nothing
   for (uint32_t I = KA->NumArgs; I-- > 0;) {
     int64_t Type = KA->ArgTypes[I];
 
-    if (!(Type & (OMP_TGT_MAPTYPE_LITERAL | OMP_TGT_MAPTYPE_PRIVATE |
+    if (!isPointerArg(Type) &&
+        !(Type & (OMP_TGT_MAPTYPE_LITERAL | OMP_TGT_MAPTYPE_PRIVATE |
                   OMP_TGT_MAPTYPE_ATTACH)))
       mapExit(Device, KA->ArgPtrs[I], KA->ArgSizes[I], Type);
   }

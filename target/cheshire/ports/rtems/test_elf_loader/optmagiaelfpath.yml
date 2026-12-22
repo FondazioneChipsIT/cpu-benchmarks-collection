@@ -92,7 +92,7 @@ actions:
     # it includes come from the same directory)
     ompc_sources = {"offload": "kernels_omp.c"}
     for x in ("offload", "axpy", "axpy_dma", "matvec", "gesummv", "gesummv_dma",
-              "mathf", "host_ptr", "globals"):
+              "mathf", "host_ptr", "globals", "implicit_ptr", "axpy_implicit"):
         test = "test_ompc_" + x
         elf_x = images.get("test_omp_" + x)
         if elf_x is None:

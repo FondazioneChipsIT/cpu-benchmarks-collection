@@ -92,9 +92,13 @@ actions:
     # it includes come from the same directory)
     ompc_sources = {"offload": "kernels_omp.c"}
     for x in ("offload", "axpy", "axpy_dma", "matvec", "gesummv", "gesummv_dma",
-              "mathf", "host_ptr"):
+              "mathf", "host_ptr", "globals"):
         test = "test_ompc_" + x
-        elf_x = images.get("test_omp_" + x, "")
+        elf_x = images.get("test_omp_" + x)
+        if elf_x is None:
+            # no hand-written test_omp_<X> sample: the ELF of MAGIA_BIN_DIR
+            candidate = os.path.join(bin_dir, "test_omp_" + x) if bin_dir else ""
+            elf_x = candidate if candidate and os.path.isfile(candidate) else ""
         cache = magia_cmake_cache(elf_x) if elf_x else {}
         src_dir = cache.get("CMAKE_HOME_DIRECTORY", "")
         kernels = os.path.join(src_dir, "tests", "magia", "omp", x, "src",
@@ -117,6 +121,9 @@ actions:
         self._do_append_test_cppflags(conf, test, "-DMAGIA_ELF_PATH=" + elf_x)
         self._do_append_test_cppflags(conf, test, "-DMAGIA_ELF_SHA1=" + sha1_of(elf_x))
         self._do_append_test_cppflags(conf, test, "-DMAGIA_KERNELS_SRC=" + kernels)
+        # for the headers of the source that the sample includes too
+        self._do_append_test_cppflags(conf, test, "-DMAGIA_KERNELS_DIR=" +
+                                      os.path.dirname(kernels))
         self._do_append_test_cppflags(conf, test,
                                       "-DMAGIA_KERNELS_SHA1=" +
                                       sha1_of_sources(os.path.dirname(kernels)))

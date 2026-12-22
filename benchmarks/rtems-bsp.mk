@@ -49,7 +49,8 @@ omp_elf           = $(firstword $(if $(filter test_omp_$(1),$(notdir $(MAGIA_ELF
                     $(if $(MAGIA_BIN_DIR_ABS),$(wildcard $(MAGIA_BIN_DIR_ABS)/test_omp_$(1))))
 # OpenMP samples compiled by clang on the host (ports/rtems/test_ompc_<X>, clang
 # only): #pragma omp of the magia-sdk kernels_<X>.c, same ELF as test_omp_<X>
-OMPC_SAMPLES     := offload axpy axpy_dma matvec gesummv gesummv_dma mathf host_ptr
+OMPC_SAMPLES     := offload axpy axpy_dma matvec gesummv gesummv_dma mathf host_ptr \
+                    globals
 SAMPLES_BUILD_DIR = $(RTEMS_DIR)/$(RTEMS_OUT)/$(RTEMS_BSP)/testsuites/samples
 
 # UBSan on the Chips-IT code (test_omp_offload + magia_api, magia_elf_loader,

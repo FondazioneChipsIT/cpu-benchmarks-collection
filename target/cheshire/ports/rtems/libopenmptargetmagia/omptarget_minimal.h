@@ -35,9 +35,10 @@ extern "C" {
 /*
  * Device numbers of the MAGIA plugin, as HERODEV_SVM / HERODEV_MEMCPY in the
  * HERO plugin: the same MAGIA, two ways of handling the mapped data.
- *   MAGIADEV_SHMMEM  zero copy: the host buffers must lie in the L2 section
+ *   MAGIADEV_SHMMEM  zero copy for the host buffers in the L2 section
  *                    .omp_offloaded_buffer_L2 (MAGIA_OMP_SHARED, magia_api.h),
- *                    otherwise data_alloc / submit / retrieve fail;
+ *                    used in place; any other buffer (e.g. a scalar on the
+ *                    host stack) is copied to / from the L2 heap;
  *   MAGIADEV_MEMCPY  copies to / from the L2 heap (device(1) in the HERO apps).
  */
 #define MAGIADEV_SHMMEM (0)
@@ -166,7 +167,10 @@ struct __tgt_target_table *__tgt_rtl_load_binary(int32_t device_id,
 /* Sends STOP to MAGIA and releases the mailboxes */
 int32_t __tgt_rtl_deinit_device(int32_t device_id);
 
-/* Returns NULL when the L2 heap is exhausted. hst_ptr and kind are ignored. */
+/*
+ * Returns NULL when the L2 heap is exhausted or kind is not accepted.
+ * SHMMEM returns hst_ptr itself if it lies in .omp_offloaded_buffer_L2.
+ */
 void *__tgt_rtl_data_alloc(int32_t device_id, int64_t size, void *hst_ptr,
                            int32_t kind);
 
@@ -198,6 +202,113 @@ int32_t __tgt_rtl_run_target_team_region(int32_t device_id, void *tgt_entry_ptr,
 int32_t __tgt_rtl_run_target_region(int32_t device_id, void *tgt_entry_ptr,
                                     void **tgt_args, ptrdiff_t *tgt_offsets,
                                     int32_t arg_num);
+
+/* ---- libomptarget interface (libomptarget.cpp) --------------------------
+ *
+ * What the code compiled by clang -fopenmp -fopenmp-targets=riscv32-unknown-elf
+ * calls (LLVM 23 interface.cpp), over the MAGIA plugin: a minimal
+ * libomptarget for RTEMS. With --offload-host-only clang does not build the
+ * image descriptor: the program registers it (omptarget_register_image() of
+ * omptarget_utils.h), as the constructor of clang-linker-wrapper would.
+ */
+
+/* Map types of the mapping arrays (omptarget.h, same values) */
+#define OMP_TGT_MAPTYPE_TO           0x001
+#define OMP_TGT_MAPTYPE_FROM         0x002
+#define OMP_TGT_MAPTYPE_ALWAYS       0x004
+#define OMP_TGT_MAPTYPE_DELETE       0x008
+#define OMP_TGT_MAPTYPE_PTR_AND_OBJ  0x010
+#define OMP_TGT_MAPTYPE_TARGET_PARAM 0x020
+#define OMP_TGT_MAPTYPE_RETURN_PARAM 0x040
+#define OMP_TGT_MAPTYPE_PRIVATE      0x080
+#define OMP_TGT_MAPTYPE_LITERAL      0x100
+#define OMP_TGT_MAPTYPE_IMPLICIT     0x200
+#define OMP_TGT_MAPTYPE_CLOSE        0x400
+#define OMP_TGT_MAPTYPE_PRESENT      0x1000
+#define OMP_TGT_MAPTYPE_OMPX_HOLD    0x2000
+#define OMP_TGT_MAPTYPE_ATTACH       0x4000
+#define OMP_TGT_MAPTYPE_FB_NULLIFY   0x8000
+#define OMP_TGT_MAPTYPE_NON_CONTIG   0x100000000000ull
+#define OMP_TGT_MAPTYPE_MEMBER_OF    0xffff000000000000ull
+
+/* Device number of the "device" clause when there is none (omptarget.h) */
+#define OFFLOAD_DEVICE_DEFAULT (-1)
+
+/* Version of __tgt_kernel_arguments emitted by clang 23 */
+#define OMP_KERNEL_ARG_VERSION 4
+
+/*
+ * Arguments of __tgt_target_kernel: KernelArgsTy of LLVM 23 (Shared/
+ * APITypes.h), the layout clang emits. Flags bit 0 is NoWait.
+ */
+struct __tgt_kernel_arguments {
+  uint32_t Version;       // OMP_KERNEL_ARG_VERSION
+  uint32_t NumArgs;       // entries of each array below
+  void **ArgBasePtrs;     // base of each argument (e.g. a struct)
+  void **ArgPtrs;         // data of each argument
+  int64_t *ArgSizes;      // size of the data in bytes
+  int64_t *ArgTypes;      // OMP_TGT_MAPTYPE_*
+  void **ArgNames;        // names for debugging, possibly NULL
+  void **ArgMappers;      // user-defined mappers, possibly NULL
+  uint64_t Tripcount;     // teams / distribute loop trip count, 0 otherwise
+  uint64_t Flags;         // bit 0 NoWait, bit 1 IsCUDA, ...
+  uint32_t NumTeams[3];   // requested teams (x, y, z)
+  uint32_t ThreadLimit[3];// requested threads (x, y, z)
+  uint32_t DynCGroupMem;  // dynamic group memory in bytes
+};
+
+#ifdef __cplusplus
+#define OMPTARGET_MINIMAL_ASSERT static_assert
+#else
+#define OMPTARGET_MINIMAL_ASSERT _Static_assert
+#endif
+OMPTARGET_MINIMAL_ASSERT(sizeof(struct __tgt_kernel_arguments) ==
+                             8 * sizeof(int32_t) + 3 * sizeof(int64_t) +
+                                 4 * sizeof(void **) + 2 * sizeof(int64_t *),
+                         "__tgt_kernel_arguments differs from KernelArgsTy");
+#undef OMPTARGET_MINIMAL_ASSERT
+
+typedef struct ident_t ident_t;   // source location, not used
+
+/*
+ * Registers the MAGIA image and its host entries: initializes both MAGIA
+ * devices and loads the image on them (the first load starts MAGIA).
+ * Only one descriptor, with one image, can be registered at a time.
+ */
+void __tgt_register_lib(struct __tgt_bin_desc *desc);
+
+/* Releases the mapped data and the devices: the last one stops MAGIA */
+void __tgt_unregister_lib(struct __tgt_bin_desc *desc);
+
+/*
+ * The __tgt_target_* functions below have no way to report an error to the
+ * compiled code (-fopenmp-offload-mandatory: no host fallback). As
+ * libomptarget does, an error is fatal: "[host] FAIL: libomptarget: ..." is
+ * printed, the devices are released (MAGIA stops) and the program exits
+ * with status 1.
+ */
+
+int __tgt_target_kernel(ident_t *loc, int64_t device_id, int32_t num_teams,
+                        int32_t thread_limit, void *host_ptr,
+                        struct __tgt_kernel_arguments *args);
+
+void __tgt_target_data_begin_mapper(ident_t *loc, int64_t device_id,
+                                    int32_t arg_num, void **args_base,
+                                    void **args, int64_t *arg_sizes,
+                                    int64_t *arg_types, void **arg_names,
+                                    void **arg_mappers);
+
+void __tgt_target_data_end_mapper(ident_t *loc, int64_t device_id,
+                                  int32_t arg_num, void **args_base,
+                                  void **args, int64_t *arg_sizes,
+                                  int64_t *arg_types, void **arg_names,
+                                  void **arg_mappers);
+
+void __tgt_target_data_update_mapper(ident_t *loc, int64_t device_id,
+                                     int32_t arg_num, void **args_base,
+                                     void **args, int64_t *arg_sizes,
+                                     int64_t *arg_types, void **arg_names,
+                                     void **arg_mappers);
 
 #ifdef __cplusplus
 }

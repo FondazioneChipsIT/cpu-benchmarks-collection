@@ -46,6 +46,62 @@ actions:
         self._do_append_test_cppflags(conf, test, "-DMAGIA_ELF_SHA1=" + digest)
         conf.env.append_value("ENABLE", "MAGIA_ELF_" + test.upper())
         conf.msg("MAGIA ELF of " + test, path)
+
+    # test_ompc_<X>: the #pragma omp of kernels_<X>.c compiled by clang on
+    # the host, with the ELF of test_omp_<X>. The host must compile the
+    # kernels_<X>.c of the magia-sdk tree that built the ELF (the kernel
+    # names depend on the device and inode of that file): its source
+    # directory is in the CMakeCache.txt of the build, the parent of the bin
+    # directory. Built only with clang and an ELF of omp_tc=llvm23.
+    # waf runs this script with exec(): its imports are not visible inside
+    # nested functions, which import again
+    def magia_cmake_cache(elf_path):
+        import os
+        cache = {}
+        path = os.path.join(os.path.dirname(os.path.dirname(elf_path)),
+                            "CMakeCache.txt")
+        try:
+            with open(path) as f:
+                for line in f:
+                    key, sep, val = line.partition("=")
+                    if sep and not line.startswith(("#", "//")):
+                        cache[key.split(":")[0]] = val.strip()
+        except OSError:
+            pass
+        return cache
+
+    def sha1_of(path):
+        import hashlib
+        with open(path, "rb") as f:
+            return hashlib.sha1(f.read()).hexdigest()
+
+    for x in ("axpy",):
+        test = "test_ompc_" + x
+        elf_x = images.get("test_omp_" + x, "")
+        cache = magia_cmake_cache(elf_x) if elf_x else {}
+        src_dir = cache.get("CMAKE_HOME_DIRECTORY", "")
+        kernels = os.path.join(src_dir, "tests", "magia", "omp", x, "src",
+                               "kernels_" + x + ".c") if src_dir else ""
+        why = ""
+        if "clang" not in conf.env.ENABLE:
+            why = "clang only"
+        elif not elf_x:
+            why = "no ELF of test_omp_" + x
+        elif cache.get("OMP_TOOLCHAIN") != "llvm23":
+            why = "ELF not built with omp_tc=llvm23"
+        elif not os.path.isfile(kernels):
+            why = "kernels_" + x + ".c of its magia-sdk build not found"
+        if why:
+            conf.msg("MAGIA ELF of " + test, "not built (" + why + ")",
+                     color="YELLOW")
+            continue
+        self._do_append_test_cppflags(conf, test, "-DMAGIA_ELF_PATH=" + elf_x)
+        self._do_append_test_cppflags(conf, test, "-DMAGIA_ELF_SHA1=" + sha1_of(elf_x))
+        self._do_append_test_cppflags(conf, test, "-DMAGIA_KERNELS_SRC=" + kernels)
+        self._do_append_test_cppflags(conf, test,
+                                      "-DMAGIA_KERNELS_SHA1=" + sha1_of(kernels))
+        conf.env.append_value("ENABLE", "MAGIA_ELF_" + test.upper())
+        conf.msg("MAGIA ELF of " + test, elf_x + " + " + kernels)
     value = elf
 - env-assign: null
 build-type: option

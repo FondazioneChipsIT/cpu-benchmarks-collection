@@ -47,6 +47,9 @@ OMP_SAMPLES      := offload axpy axpy_dma matvec gesummv gesummv_dma mathf host_
 # if it exists, else empty (same choice as optmagiaelfpath.yml)
 omp_elf           = $(firstword $(if $(filter test_omp_$(1),$(notdir $(MAGIA_ELF_ABS))),$(MAGIA_ELF_ABS)) \
                     $(if $(MAGIA_BIN_DIR_ABS),$(wildcard $(MAGIA_BIN_DIR_ABS)/test_omp_$(1))))
+# OpenMP samples compiled by clang on the host (ports/rtems/test_ompc_<X>, clang
+# only): #pragma omp of the magia-sdk kernels_<X>.c, same ELF as test_omp_<X>
+OMPC_SAMPLES     := axpy
 SAMPLES_BUILD_DIR = $(RTEMS_DIR)/$(RTEMS_OUT)/$(RTEMS_BSP)/testsuites/samples
 
 # UBSan on the Chips-IT code (test_omp_offload + magia_api, magia_elf_loader,
@@ -228,6 +231,10 @@ ifneq ($(wildcard $(BSP_DIR)/test_fetch_enable),)
 		$(RTEMS_DIR)/cpukit/libopenmptargetmagia/rtl.cpp
 	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/PluginInterface.cpp \
 		$(RTEMS_DIR)/cpukit/libopenmptargetmagia/PluginInterface.cpp
+	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/libomptarget.cpp \
+		$(RTEMS_DIR)/cpukit/libopenmptargetmagia/libomptarget.cpp
+	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/omp.h \
+		$(RTEMS_DIR)/cpukit/include/rtems/magia/omp.h
 	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/PluginInterface.h \
 		$(RTEMS_DIR)/cpukit/libopenmptargetmagia/PluginInterface.h
 	install -Dm644 $(BSP_DIR)/libopenmptargetmagia/magia_plugin.cpp \
@@ -272,6 +279,15 @@ ifneq ($(wildcard $(BSP_DIR)/test_fetch_enable),)
 		install -Dm644 $(BSP_DIR)/test_omp_$$x/test_omp_$$x.yml \
 			$(RTEMS_DIR)/spec/build/testsuites/samples/test_omp_$$x.yml || exit 1; \
 	done
+	@for x in $(OMPC_SAMPLES); do \
+		echo "[BSP] Copying test_ompc_$$x sample into RTEMS..."; \
+		for f in $(BSP_DIR)/test_ompc_$$x/*.[ch]; do \
+			install -Dm644 $$f \
+				$(RTEMS_DIR)/testsuites/samples/test_ompc_$$x/$$(basename $$f) || exit 1; \
+		done; \
+		install -Dm644 $(BSP_DIR)/test_ompc_$$x/test_ompc_$$x.yml \
+			$(RTEMS_DIR)/spec/build/testsuites/samples/test_ompc_$$x.yml || exit 1; \
+	done
 	@echo "[BSP] Generating the OpenMP entry names of each sample from its MAGIA ELF..."
 	$(foreach x,$(OMP_SAMPLES),$(PYTHON) $(GEN_OMP_ENTRIES) \
 		$(RTEMS_DIR)/testsuites/samples/test_omp_$(x)/magia_omp_entries.h \
@@ -304,7 +320,8 @@ build: configure
 	@# waf does not delete the .exe of a sample that is no longer enabled: remove
 	@# the MAGIA samples, the enabled ones are linked again
 	rm -f $(SAMPLES_BUILD_DIR)/test_elf_loader.exe \
-		$(foreach x,$(OMP_SAMPLES),$(SAMPLES_BUILD_DIR)/test_omp_$(x).exe)
+		$(foreach x,$(OMP_SAMPLES),$(SAMPLES_BUILD_DIR)/test_omp_$(x).exe) \
+		$(foreach x,$(OMPC_SAMPLES),$(SAMPLES_BUILD_DIR)/test_ompc_$(x).exe)
 	cd $(RTEMS_DIR) && \
 	PATH=$(RTEMS_TOOLS)/bin:$$PATH \
 	./waf

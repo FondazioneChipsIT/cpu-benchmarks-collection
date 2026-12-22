@@ -1,0 +1,38 @@
+From: Riccardo Repetto
+Subject: [PATCH] bsps/riscv: place the OpenMP offload entries of clang
+
+A host compiled by clang -fopenmp -fopenmp-targets=... puts the host entry
+of every target region in the section llvm_offload_entries, read by the
+program through the __start_ / __stop_llvm_offload_entries symbols, and
+their names in .llvm.rodata.offloading. linkcmds.base has no rule for
+them, so they end up in .unexpected_sections and the link fails. An INSERT
+in the BSP linkcmds cannot help: the input sections are mapped by the main
+script first, and its *(*) catches them.
+
+Both go to .rodata. The table is kept with KEEP: only the __start_ /
+__stop_ symbols refer to it, and ld.lld (-z start-stop-gc) would drop it
+with --gc-sections. The symbols are defined by the script, so a program
+without target regions gets an empty table.
+
+---
+diff --git a/spec/build/bsps/riscv/linkcmdsbase.yml b/spec/build/bsps/riscv/linkcmdsbase.yml
+index e44bc0f1ef..d12528efbb 100644
+--- a/spec/build/bsps/riscv/linkcmdsbase.yml
++++ b/spec/build/bsps/riscv/linkcmdsbase.yml
+@@ -82,6 +82,16 @@ content: |
+     .rodata : ${LINKCMDS_ALIGN_DIRECTIVE} {
+       bsp_section_rodata_begin = .;
+       *(.rodata .rodata.* .gnu.linkonce.r.*)
++      /*
++       * OpenMP offload compiled by clang: the host entries of the target
++       * regions (read through __start_ / __stop_llvm_offload_entries, kept
++       * with --gc-sections) and the strings of their names
++       */
++      *(.llvm.rodata.offloading)
++      . = ALIGN(8);
++      __start_llvm_offload_entries = .;
++      KEEP (*(llvm_offload_entries))
++      __stop_llvm_offload_entries = .;
+     } > REGION_RODATA AT > REGION_RODATA_LOAD
+     .rodata1 : ${LINKCMDS_ALIGN_DIRECTIVE} {
+       *(.rodata1)

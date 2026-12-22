@@ -24,14 +24,22 @@
 
 using namespace omptarget::plugin;
 
+/*
+ * One printf of the whole line: the RTEMS samples link with
+ * --wrap=printf/puts/putchar (testsuites/samples/grp.yml), so printf goes
+ * straight to the console (rtems_test_printer, printk) while vprintf
+ * writes to the line buffer of the newlib stdout. Mixing the two prints
+ * the message out of order, and loses it at exit(): rtems_libio_exit
+ * (atexit) closes fd 1 before newlib flushes stdout.
+ */
 Error omptarget::plugin::error(const char *Format, ...) {
+  char Msg[160];
   va_list Args;
 
-  printf("[host] FAIL: ");
   va_start(Args, Format);
-  vprintf(Format, Args);
+  vsnprintf(Msg, sizeof(Msg), Format, Args);
   va_end(Args);
-  printf("\n");
+  printf("[host] FAIL: %s\n", Msg);
   return Error::failure();
 }
 

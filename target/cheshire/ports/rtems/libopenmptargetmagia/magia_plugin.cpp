@@ -302,60 +302,62 @@ Expected<GenericKernelTy *> MagiaDeviceTy::constructKernel(const char *Name) {
  * kind coherence check (HERO accepts only TARGET_ALLOC_DEFAULT):
  *   MAGIADEV_SHMMEM  DEFAULT or SHARED: memory seen by host and device
  *   MAGIADEV_MEMCPY  DEFAULT or DEVICE: device memory (L2 heap)
- * Note: private / firstprivate arguments also come as DEFAULT; on SHMMEM a
- * private buffer would alias the host one, and the firstprivate buffer of
- * libomptarget is outside .omp_offloaded_buffer_L2: not usable on SHMMEM.
+ *
+ * SHMMEM is zero copy where it can be: a host buffer that lies whole in
+ * .omp_offloaded_buffer_L2 is used in place (target pointer = host pointer,
+ * as in HERO with SVM). Any other buffer, which MAGIA cannot see (e.g. a
+ * mapped scalar on the host stack, or private / firstprivate copies made by
+ * libomptarget), gets a copy in the L2 heap, as on MEMCPY; omp_target_alloc
+ * (no host buffer) also allocates in the L2 heap, which host and device both
+ * see. The two areas do not overlap (offload_layout.h): magia_is_shared()
+ * tells which one a target pointer belongs to.
  */
 Expected<void *> MagiaShmmemDeviceTy::allocate(size_t Size, void *HostPtr,
                                                TargetAllocTy Kind) {
   if (Kind != TARGET_ALLOC_DEFAULT && Kind != TARGET_ALLOC_SHARED)
     return error("SHMMEM: kind %d (%s) not supported", (int)Kind,
                  allocKindName(Kind));
-  // In HERO (SVM): ptr = hst_ptr. Here only if the device can see it.
-  // HostPtr == nullptr (omp_target_alloc, llvm_omp_target_alloc_shared)
-  // would need an allocation: not supported yet.
-  if (HostPtr == nullptr || !magia_is_shared(HostPtr, (uint64_t)Size)) {
-    if (Kind == TARGET_ALLOC_SHARED)
-      printf("[host] SHMMEM: kind SHARED without valid host buffer "
-             "(llvm_omp_target_alloc_shared) not supported yet\n");
-    else
-      printf("[host] SHMMEM: refused host buffer %p (%zu bytes), not "
-             "in .omp_offloaded_buffer_L2\n", HostPtr, Size);
+  if (HostPtr != nullptr && magia_is_shared(HostPtr, (uint64_t)Size))
+    return HostPtr;   // in place
+  void *Ptr = (void *)data_alloc((uint32_t)Size);
+  if (Ptr == nullptr)   // heap exhausted: no message, as on MEMCPY
     return Error::failure();
-  }
-  return HostPtr;
+  return Ptr;
 }
 
 Error MagiaShmmemDeviceTy::free(void *TgtPtr, TargetAllocTy Kind) {
   (void)Kind;
-  // nothing was allocated: TgtPtr is the host buffer
-  if (!magia_is_shared(TgtPtr, 0))
-    return error("SHMMEM: delete of %p, not in .omp_offloaded_buffer_L2",
-                 TgtPtr);
-  return Error::success();
+  if (magia_is_shared(TgtPtr, 0))
+    return Error::success();   // in place: nothing was allocated
+  return data_free((uintptr_t)TgtPtr) == 0 ? Error::success()
+                                           : Error::failure();
 }
 
 /*
- * Used by submit / retrieve, where libomptarget passes the pointer returned
- * by allocate (HstPtr itself).
+ * submit / retrieve get the pointer returned by allocate: the host buffer
+ * itself (in place, no copy) or an L2 heap copy (copied as on MEMCPY).
  */
-static Error checkShmmemBuffer(const void *TgtPtr, const void *HstPtr,
-                               int64_t Size) {
-  if (TgtPtr == HstPtr && magia_is_shared(HstPtr, (uint64_t)Size))
+static Error checkShmmemInPlace(const void *HstPtr, int64_t Size) {
+  if (magia_is_shared(HstPtr, (uint64_t)Size))
     return Error::success();
-  return error("SHMMEM: host %p / target %p (%" PRId64 " bytes) "
-               "not the same buffer in .omp_offloaded_buffer_L2",
-               HstPtr, TgtPtr, Size);
+  return error("SHMMEM: host %p (%" PRId64 " bytes) used as target buffer, "
+               "not in .omp_offloaded_buffer_L2", HstPtr, Size);
 }
 
 Error MagiaShmmemDeviceTy::dataSubmitImpl(void *TgtPtr, const void *HstPtr,
                                           int64_t Size) {
-  return checkShmmemBuffer(TgtPtr, HstPtr, Size);   // no copy: the device reads HstPtr
+  if (TgtPtr == HstPtr)
+    return checkShmmemInPlace(HstPtr, Size);   // the device reads HstPtr
+  data_submit((uintptr_t)TgtPtr, HstPtr, (uint32_t)Size);
+  return Error::success();
 }
 
 Error MagiaShmmemDeviceTy::dataRetrieveImpl(void *HstPtr, const void *TgtPtr,
                                             int64_t Size) {
-  return checkShmmemBuffer(TgtPtr, HstPtr, Size);   // no copy: the device wrote HstPtr
+  if (TgtPtr == HstPtr)
+    return checkShmmemInPlace(HstPtr, Size);   // the device wrote HstPtr
+  data_retrieve(HstPtr, (uintptr_t)TgtPtr, (uint32_t)Size);
+  return Error::success();
 }
 
 /* ---- MagiaMemcpyDeviceTy ------------------------------------------------- */

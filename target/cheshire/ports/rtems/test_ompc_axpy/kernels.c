@@ -29,10 +29,13 @@
  * Host side of the target regions of axpy: the magia-sdk source itself,
  * kernels_axpy.c of the build that made the embedded MAGIA ELF (path in
  * MAGIA_KERNELS_SRC, set by optmagiaelfpath.yml). clang names each kernel
- * after the device and inode of the source file
- * (__omp_offloading_<dev>_<inode>_<function>_l<line>): only the same file
- * gives the names of the kernels in the ELF. Compiled with
+ * after the device and inode of the file that holds its #pragma
+ * (__omp_offloading_<dev>_<inode>_<function>_l<line>): only the same files
+ * give the names of the kernels in the ELF. Compiled with
  * --offload-host-only: the device code (under __HERO_DEV) is left out.
+ *
+ * The included code comes from HERO, written for the device: the warnings
+ * below (-Werror) are silenced for it alone.
  */
 
 #ifdef HAVE_CONFIG_H
@@ -44,8 +47,12 @@
 #define STR_( x ) #x
 #define STR( x ) STR_( x )
 
-#ifdef MAGIA_KERNELS_SRC
-#include STR( MAGIA_KERNELS_SRC )
-#else
+#ifndef MAGIA_KERNELS_SRC
 #error "MAGIA_KERNELS_SRC not set: see optmagiaelfpath.yml"
 #endif
+
+#pragma clang diagnostic push
+/* (volatile T) x; in the region keeps x as an argument */
+#pragma clang diagnostic ignored "-Wunused-value"
+#include STR( MAGIA_KERNELS_SRC )
+#pragma clang diagnostic pop

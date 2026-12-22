@@ -5,7 +5,6 @@ cflags:
 - -fopenmp-targets=riscv32-unknown-elf
 - --offload-host-only
 - -fopenmp-offload-mandatory
-- -Wno-unused-value
 - ${UBSAN_FLAGS}
 copyrights:
 - Copyright (C) 2026 Chips-IT

@@ -75,13 +75,31 @@ actions:
         with open(path, "rb") as f:
             return hashlib.sha1(f.read()).hexdigest()
 
-    for x in ("axpy",):
+    # SHA1 of the .c and .h files of a directory: the target regions may be
+    # in the headers that kernels_<X>.c includes (matvec.h, gesummv.h)
+    def sha1_of_sources(directory):
+        import hashlib
+        import os
+        h = hashlib.sha1()
+        for name in sorted(os.listdir(directory)):
+            if name.endswith((".c", ".h")):
+                h.update(name.encode() + b"\0")
+                with open(os.path.join(directory, name), "rb") as f:
+                    h.update(f.read())
+        return h.hexdigest()
+
+    # magia-sdk source of the target regions of each sample (the headers
+    # it includes come from the same directory)
+    ompc_sources = {"offload": "kernels_omp.c"}
+    for x in ("offload", "axpy", "axpy_dma", "matvec", "gesummv", "gesummv_dma",
+              "mathf", "host_ptr"):
         test = "test_ompc_" + x
         elf_x = images.get("test_omp_" + x, "")
         cache = magia_cmake_cache(elf_x) if elf_x else {}
         src_dir = cache.get("CMAKE_HOME_DIRECTORY", "")
         kernels = os.path.join(src_dir, "tests", "magia", "omp", x, "src",
-                               "kernels_" + x + ".c") if src_dir else ""
+                               ompc_sources.get(x, "kernels_" + x + ".c")) \
+            if src_dir else ""
         why = ""
         if "clang" not in conf.env.ENABLE:
             why = "clang only"
@@ -90,7 +108,8 @@ actions:
         elif cache.get("OMP_TOOLCHAIN") != "llvm23":
             why = "ELF not built with omp_tc=llvm23"
         elif not os.path.isfile(kernels):
-            why = "kernels_" + x + ".c of its magia-sdk build not found"
+            why = os.path.basename(kernels or "kernels") + \
+                " of its magia-sdk build not found"
         if why:
             conf.msg("MAGIA ELF of " + test, "not built (" + why + ")",
                      color="YELLOW")
@@ -99,7 +118,8 @@ actions:
         self._do_append_test_cppflags(conf, test, "-DMAGIA_ELF_SHA1=" + sha1_of(elf_x))
         self._do_append_test_cppflags(conf, test, "-DMAGIA_KERNELS_SRC=" + kernels)
         self._do_append_test_cppflags(conf, test,
-                                      "-DMAGIA_KERNELS_SHA1=" + sha1_of(kernels))
+                                      "-DMAGIA_KERNELS_SHA1=" +
+                                      sha1_of_sources(os.path.dirname(kernels)))
         conf.env.append_value("ENABLE", "MAGIA_ELF_" + test.upper())
         conf.msg("MAGIA ELF of " + test, elf_x + " + " + kernels)
     value = elf

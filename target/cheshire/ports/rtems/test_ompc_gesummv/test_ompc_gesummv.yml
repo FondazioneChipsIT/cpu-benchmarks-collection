@@ -1,0 +1,33 @@
+SPDX-License-Identifier: CC-BY-SA-4.0 OR BSD-2-Clause
+build-type: test-program
+cflags:
+- -fopenmp
+- -fopenmp-targets=riscv32-unknown-elf
+- --offload-host-only
+- -fopenmp-offload-mandatory
+- ${UBSAN_FLAGS}
+copyrights:
+- Copyright (C) 2026 Chips-IT
+cppflags: []
+cxxflags: []
+enabled-by:
+  and:
+  - clang
+  - MAGIA_ELF_TEST_OMPC_GESUMMV
+features: c cprogram
+includes: []
+ldflags: []
+links: []
+source:
+- testsuites/samples/test_ompc_gesummv/init.c
+- testsuites/samples/test_ompc_gesummv/kernels.c
+- testsuites/samples/test_ompc_gesummv/magia_elf.c
+stlib: []
+target: testsuites/samples/test_ompc_gesummv.exe
+type: build
+use-after:
+- openmptargetmagia
+- magia_api
+- magia_elf_loader
+- ubsanmin
+use-before: []

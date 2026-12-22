@@ -24,6 +24,7 @@
 #include <rtems/magia/magia_api.h>
 #include <rtems/magia_elf_loader.h>   /* ELF symbols, load, fetch */
 
+#include <elf.h>                       /* STT_OBJECT */
 #include <inttypes.h>
 #include <stdio.h>
 
@@ -117,6 +118,8 @@ struct MagiaDeviceTy : public GenericDeviceTy {
                                            size_t ImageSize,
                                            int32_t ImageId) override;
   Expected<GenericKernelTy *> constructKernel(const char *Name) override;
+  Expected<void *> getGlobalAddress(DeviceImageTy &Img, const char *Name,
+                                    uint64_t Size) override;
 
   MagiaPluginTy &getMagiaPlugin() const;
 };
@@ -294,6 +297,32 @@ Expected<GenericKernelTy *> MagiaDeviceTy::constructKernel(const char *Name) {
   if (MP.NumKernels >= MaxKernels)
     return error("kernel %s: more than %" PRIu32 " kernels", Name, MaxKernels);
   return &MP.Kernels[MP.NumKernels++];
+}
+
+/*
+ * A declare target global of the MAGIA ELF, by exact name: the device data
+ * section is in the L2 (also for the "l1_" buffers of the HERO apps), so its
+ * address is what the host maps the host copy to. The ELF initializes it:
+ * nothing is copied at load, as upstream.
+ */
+Expected<void *> MagiaDeviceTy::getGlobalAddress(DeviceImageTy &Img,
+                                                 const char *Name,
+                                                 uint64_t Size) {
+  const uint8_t *Elf = (const uint8_t *)Img.getStart();
+  magia_elf_sym_t Sym;
+
+  if (magia_elf_find_symbol(Elf, Img.getSize(), Name, &Sym) != 0 ||
+      Sym.type != STT_OBJECT)
+    return error("global %s not found in the MAGIA ELF", Name);
+  if (Sym.size != Size)
+    return error("global %s: %" PRIu64 " bytes in the MAGIA ELF, %" PRIu64
+                 " on the host", Name, Sym.size, Size);
+  if (Sym.value < MAGIA_L2_START || Sym.value + Size - 1 > MAGIA_L2_END)
+    return error("global %s at 0x%08" PRIx64 " is not in the MAGIA L2", Name,
+                 Sym.value);
+  printf("[host]   %s -> 0x%08" PRIx64 " (%" PRIu64 " bytes)\n", Name,
+         Sym.value, Size);
+  return (void *)(uintptr_t)Sym.value;
 }
 
 /* ---- MagiaShmmemDeviceTy ------------------------------------------------- */

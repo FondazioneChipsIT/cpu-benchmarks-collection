@@ -338,11 +338,13 @@ int32_t GenericPluginTy::get_function(__tgt_device_binary Binary,
 
 int32_t GenericPluginTy::get_global(__tgt_device_binary Binary, uint64_t Size,
                                     const char *Name, void **DevicePtr) {
-  (void)Binary;
-  (void)DevicePtr;
-  // Globals (declare target) are not supported yet by the MAGIA device
-  return error("global %s (%" PRIu64 " bytes): declare target globals not "
-               "supported by the %s plugin",
-               Name ? Name : "(null)", Size, getName())
-      .code();
+  if (Binary.handle == 0 || Name == nullptr || DevicePtr == nullptr)
+    return error("get_global: invalid binary, name or result").code();
+
+  DeviceImageTy &Image = *(DeviceImageTy *)Binary.handle;
+  auto AddrOrErr = Image.getDevice().getGlobalAddress(Image, Name, Size);
+  if (!AddrOrErr)
+    return AddrOrErr.takeError().code();
+  *DevicePtr = *AddrOrErr;
+  return OFFLOAD_SUCCESS;
 }

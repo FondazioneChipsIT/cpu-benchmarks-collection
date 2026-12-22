@@ -41,14 +41,16 @@
  *   - __tgt_target_kernel: the region id selects the kernel, the arguments
  *     are mapped, the kernel is launched, the arguments are unmapped;
  *   - __tgt_target_data_{begin,end,update}_mapper: a table of the mapped
- *     host ranges per device, with reference counts;
+ *     host ranges per device, with reference counts; the declare target
+ *     globals (to / enter) are mapped for good at registration;
  *   - map types TO, FROM, ALWAYS, DELETE, TARGET_PARAM, RETURN_PARAM
  *     (use_device_ptr / use_device_addr), PRIVATE, LITERAL, PRESENT,
  *     IMPLICIT, CLOSE, OMPX_HOLD (no hold semantics), ATTACH only when the
  *     pointer itself is not mapped (no-op, see attach());
  *   - omp_get_num_devices and the other device routines of <rtems/magia/omp.h>.
  * Not supported yet (fatal error): PTR_AND_OBJ, MEMBER_OF (struct members),
- * attachment to a mapped pointer, NON_CONTIG, user-defined mappers, nowait.
+ * attachment to a mapped pointer, NON_CONTIG, user-defined mappers, nowait,
+ * declare target link / indirect.
  *
  * The device side goes through the __tgt_rtl_* layer (rtl.cpp), which also
  * builds the device table from the host entries.
@@ -94,6 +96,10 @@ struct MappingTy {
   uintptr_t TgtBegin;
   uint32_t RefCount;
 };
+
+/* RefCount of a declare target global: never released (upstream
+ * IsRefCountINF) */
+constexpr uint32_t RefCountInf = UINT32_MAX;
 
 struct StateTy {
   __tgt_bin_desc *Desc;              // registered descriptor, NULL if none
@@ -149,16 +155,27 @@ void checkMapType(int64_t Type, const void *const *Mappers, int32_t I) {
     fatal("user-defined mapper of argument %" PRId32 " not supported", I);
 }
 
-/* Mapping that contains [Hst, Hst + Size) on Device, NULL if none */
+/*
+ * Mapping that contains [Hst, Hst + Size) on Device, NULL if none. With
+ * Size 0 Hst may also point one past the end of a mapping (OpenMP 5.1), but
+ * a mapping that starts at Hst wins, as with the upper_bound of upstream
+ * lookupMapping: otherwise, with two adjacent host arrays, use_device_ptr
+ * of the second one would get the end of the first one on the device.
+ */
 MappingTy *lookup(int32_t Device, const void *Hst, int64_t Size) {
   uintptr_t B = (uintptr_t)Hst;
+  MappingTy *PastEnd = nullptr;
 
-  for (MappingTy &M : State.Mappings)
-    if (M.InUse && M.Device == Device && B >= M.HstBegin &&
-        B - M.HstBegin <= (uint64_t)M.Size &&
-        (uint64_t)Size <= (uint64_t)M.Size - (B - M.HstBegin))
+  for (MappingTy &M : State.Mappings) {
+    if (!M.InUse || M.Device != Device || B < M.HstBegin)
+      continue;
+    uint64_t Off = B - M.HstBegin;
+    if (Off < (uint64_t)M.Size && (uint64_t)Size <= (uint64_t)M.Size - Off)
       return &M;
-  return nullptr;
+    if (Off == (uint64_t)M.Size && Size == 0 && PastEnd == nullptr)
+      PastEnd = &M;
+  }
+  return PastEnd;
 }
 
 /* 1 if [Hst, Hst + Size) overlaps a mapping of Device without lying in it */
@@ -195,7 +212,8 @@ uintptr_t mapEnter(int32_t Device, void *Hst, int64_t Size, int64_t Type) {
   if (M != nullptr) {
     uintptr_t Tgt = M->TgtBegin + ((uintptr_t)Hst - M->HstBegin);
 
-    M->RefCount++;
+    if (M->RefCount != RefCountInf)
+      M->RefCount++;
     if ((Type & OMP_TGT_MAPTYPE_TO) && (Type & OMP_TGT_MAPTYPE_ALWAYS))
       submit(Device, Tgt, Hst, Size);
     return Tgt;
@@ -240,6 +258,12 @@ void mapExit(int32_t Device, void *Hst, int64_t Size, int64_t Type) {
 
   if (M == nullptr)
     return;
+  if (M->RefCount == RefCountInf) {
+    // declare target global: never released, FROM only with ALWAYS
+    if ((Type & OMP_TGT_MAPTYPE_FROM) && (Type & OMP_TGT_MAPTYPE_ALWAYS))
+      retrieve(Device, Hst, M->TgtBegin + ((uintptr_t)Hst - M->HstBegin), Size);
+    return;
+  }
   if (Type & OMP_TGT_MAPTYPE_DELETE)
     M->RefCount = 0;
   else if (M->RefCount > 0)
@@ -286,7 +310,8 @@ void release(void) {
   for (MappingTy &M : State.Mappings)
     if (M.InUse) {
       M.InUse = false;
-      (void)__tgt_rtl_data_delete(M.Device, (void *)M.TgtBegin);
+      if (M.RefCount != RefCountInf)   // a global is part of the ELF
+        (void)__tgt_rtl_data_delete(M.Device, (void *)M.TgtBegin);
     }
   while (State.NumInitialized > 0) {
     State.NumInitialized--;
@@ -296,6 +321,38 @@ void release(void) {
   }
   State.Desc = nullptr;
   State.Table = nullptr;
+}
+
+/*
+ * Declare target globals of the image (entries with a size): permanent
+ * mappings of Device, from the host global to its device copy found by the
+ * plugin, as upstream after the load of an image. The device copy is
+ * initialized by the ELF: nothing is copied.
+ */
+void mapGlobals(int32_t Device) {
+  size_t N = (size_t)(State.Image.EntriesEnd - State.Image.EntriesBegin);
+
+  for (size_t I = 0; I < N; I++) {
+    const __tgt_offload_entry &E = State.Image.EntriesBegin[I];
+
+    if (E.Kind != OFK_OpenMP || E.Size == 0)
+      continue;
+    if (E.Flags != 0)
+      fatal("global %s: declare target flags 0x%" PRIx32 " not supported",
+            E.SymbolName, E.Flags);
+
+    MappingTy *Free = nullptr;
+    for (MappingTy &F : State.Mappings)
+      if (!F.InUse) {
+        Free = &F;
+        break;
+      }
+    if (Free == nullptr)
+      fatal("more than %" PRIu32 " mapped ranges", MaxMappings);
+    *Free = MappingTy{true, Device, (uintptr_t)E.Address, (int64_t)E.Size,
+                      (uintptr_t)State.Table->EntriesBegin[I].Address,
+                      RefCountInf};
+  }
 }
 
 /* Data of a target region that are not mapped: private copies */
@@ -343,6 +400,7 @@ void __tgt_register_lib(__tgt_bin_desc *Desc) {
     if (T == nullptr || (State.Table != nullptr && T != State.Table))
       fatal("load of the image on device %" PRId32 " failed", D);
     State.Table = T;
+    mapGlobals(D);
   }
 }
 

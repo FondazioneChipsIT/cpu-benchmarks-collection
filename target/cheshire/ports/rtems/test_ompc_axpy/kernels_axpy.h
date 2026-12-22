@@ -26,7 +26,8 @@
  */
 
 /*
- * Host functions of magia-sdk tests/magia/omp/axpy/src/kernels_axpy.c,
+ * Host functions of magia-sdk
+ * tests/magia/omp/axpy/src/kernels_axpy.c,
  * compiled into this sample by kernels.c.
  */
 

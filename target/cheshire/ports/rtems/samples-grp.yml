@@ -61,7 +61,21 @@ links:
 - role: build-dependency
   uid: test_omp_host_ptr
 - role: build-dependency
+  uid: test_ompc_offload
+- role: build-dependency
   uid: test_ompc_axpy
+- role: build-dependency
+  uid: test_ompc_axpy_dma
+- role: build-dependency
+  uid: test_ompc_matvec
+- role: build-dependency
+  uid: test_ompc_gesummv
+- role: build-dependency
+  uid: test_ompc_gesummv_dma
+- role: build-dependency
+  uid: test_ompc_mathf
+- role: build-dependency
+  uid: test_ompc_host_ptr
 - role: build-dependency
   uid: unlimited
 type: build

@@ -193,6 +193,12 @@ struct GenericDeviceTy {
   /* A kernel object for Name, initialized by the caller (get_function) */
   virtual Expected<GenericKernelTy *> constructKernel(const char *Name) = 0;
 
+  /* Device address of the declare target global Name of Size bytes in Image
+   * (in LLVM 23: GenericGlobalHandlerTy::getGlobalMetadataFromDevice) */
+  virtual Expected<void *> getGlobalAddress(DeviceImageTy &Image,
+                                            const char *Name,
+                                            uint64_t Size) = 0;
+
   int32_t getDeviceId() const { return DeviceId; }
   bool isInitialized() const { return Initialized; }
   GenericPluginTy &getPlugin() const { return Plugin; }

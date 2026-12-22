@@ -6,8 +6,9 @@
 #
 # LLVM sources: the fork used for the MAGIA kernels (LLVM_REPO, commit LLVM_BASE) with the
 # offload series 0001-0006 (OFFLOAD_PATCHES; 0007-0011 left out) and the patches for RTEMS
-# (RTEMS_PATCHES). The patches taken from rtems-source-builder MR !308 are in
-# $RTEMS_PATCHES/mr308, ours in $RTEMS_PATCHES/chips: see $RTEMS_PATCHES/README.txt.
+# (RTEMS_PATCHES), all in ../patches/toolchain by default. The patches taken from
+# rtems-source-builder MR !308 are in $RTEMS_PATCHES/mr308, ours in $RTEMS_PATCHES/chips:
+# see $RTEMS_PATCHES/README.txt.
 #
 # The work is done in WORK (local clone, builds); LLVM_REPO is not modified.
 # Installed in PREFIX (default: toolchain/llvm-23 next to this script).
@@ -20,8 +21,8 @@ PREFIX=${PREFIX:-$SCRIPT_DIR/llvm-23}
 JOBS=${JOBS:-10}
 LLVM_REPO=${LLVM_REPO:-$HOME/cv32-llvm-src}
 LLVM_BASE=${LLVM_BASE:-a2b25ab4124f7bb9998a7ee0a1587723550ea8fc}
-OFFLOAD_PATCHES=${OFFLOAD_PATCHES:-$HOME/claude_report/LLVM23}
-RTEMS_PATCHES=${RTEMS_PATCHES:-$HOME/claude_report/LLVM23/RTEMS/patches}
+RTEMS_PATCHES=${RTEMS_PATCHES:-$(dirname "$SCRIPT_DIR")/patches/toolchain}
+OFFLOAD_PATCHES=${OFFLOAD_PATCHES:-$RTEMS_PATCHES/offload}
 NEWLIB_TARBALL=${NEWLIB_TARBALL:-$SCRIPT_DIR/rsb-strict/source-builder/sources/newlib-cygwin-a7c61498.tar.gz}
 RSB_DEFAULTS=${RSB_DEFAULTS:-$SCRIPT_DIR/rsb-strict/source-builder/defaults.mc}
 

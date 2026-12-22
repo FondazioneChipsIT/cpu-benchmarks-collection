@@ -1,0 +1,177 @@
+From 0e3d56eb94f6652f13832a8ed52251aae75979b2 Mon Sep 17 00:00:00 2001
+From: RV32 Offload <dev@example.com>
+Date: Tue, 15 Dec 2026 19:06:54 +0100
+Subject: [PATCH 04/15] [Clang][RISCV] Use 64-bit address_space(1) pointers on
+ RV32 offload devices
+
+Turn on the host address space from the previous patches for an OpenMP
+device compilation whose host is 64-bit (OpenMPOffloadMinPointerWidth set):
+
+ * RISCV32TargetInfo::adjust() switches to the data layout with
+   OffloadHostPointers, and from then on address_space(1) pointers are
+   64 bits wide and 64-bit aligned (getPointerWidthV/getPointerAlignV), so a
+   structure holding one has the same layout on the RV32 device as on the
+   LP64 host.
+ * initTargetOptions() sets llvm::TargetOptions::OffloadHostPointers under
+   the same condition, so the backend computes the same data layout (Clang
+   reports a mismatch otherwise).
+
+Host and native pointers do not convert implicitly; an explicit cast lowers
+to the zext/trunc of the RISC-V host pointer legalizer. Plain RV32
+compilations are unchanged: their address_space(1) pointers stay 32-bit.
+---
+ clang/lib/Basic/Targets/RISCV.h               | 29 ++++++++++++++
+ clang/lib/CodeGen/BackendUtil.cpp             |  3 ++
+ .../CodeGen/RISCV/riscv32-host-pointers-obj.c |  5 +++
+ .../CodeGen/RISCV/riscv32-host-pointers.c     | 25 ++++++++++++
+ clang/test/Sema/riscv32-host-pointers.c       | 40 +++++++++++++++++++
+ 5 files changed, 102 insertions(+)
+ create mode 100644 clang/test/CodeGen/RISCV/riscv32-host-pointers-obj.c
+ create mode 100644 clang/test/CodeGen/RISCV/riscv32-host-pointers.c
+ create mode 100644 clang/test/Sema/riscv32-host-pointers.c
+
+diff --git a/clang/lib/Basic/Targets/RISCV.h b/clang/lib/Basic/Targets/RISCV.h
+index 705ee0694..bb2729a20 100644
+--- a/clang/lib/Basic/Targets/RISCV.h
++++ b/clang/lib/Basic/Targets/RISCV.h
+@@ -195,6 +195,35 @@ public:
+     if (ISAInfo->hasExtension("zalrsc"))
+       MaxAtomicInlineWidth = 32;
+   }
++
++  /// An OpenMP device offloaded from a 64-bit host uses the mixed data model:
++  /// `__attribute__((address_space(1)))` then denotes a 64-bit pointer into
++  /// host memory (see Triple::computeDataLayout's OffloadHostPointers).
++  void adjust(DiagnosticsEngine &Diags, LangOptions &Opts,
++              const TargetInfo *Aux) override {
++    RISCVTargetInfo::adjust(Diags, Opts, Aux);
++    if (Opts.OpenMPIsTargetDevice && Opts.OpenMPOffloadMinPointerWidth) {
++      HasHostPointers = true;
++      resetDataLayout(getTriple().computeDataLayout(
++          getABI(), /*OffloadHostPointers=*/true));
++    }
++  }
++
++protected:
++  /// Host pointers are 64 bits wide and 64-bit aligned, so structures that
++  /// contain them keep the layout of the LP64 host.
++  bool isHostAddrSpace(LangAS AS) const {
++    return HasHostPointers && AS == getLangASFromTargetAS(1);
++  }
++  uint64_t getPointerWidthV(LangAS AS) const override {
++    return isHostAddrSpace(AS) ? 64 : PointerWidth;
++  }
++  uint64_t getPointerAlignV(LangAS AS) const override {
++    return isHostAddrSpace(AS) ? 64 : PointerAlign;
++  }
++
++private:
++  bool HasHostPointers = false;
+ };
+ class LLVM_LIBRARY_VISIBILITY RISCV64TargetInfo : public RISCVTargetInfo {
+ public:
+diff --git a/clang/lib/CodeGen/BackendUtil.cpp b/clang/lib/CodeGen/BackendUtil.cpp
+index a46a25c44..8be52efcd 100644
+--- a/clang/lib/CodeGen/BackendUtil.cpp
++++ b/clang/lib/CodeGen/BackendUtil.cpp
+@@ -474,6 +474,9 @@ static bool initTargetOptions(const CompilerInstance &CI,
+   Options.Hotpatch = CodeGenOpts.HotPatch;
+   Options.JMCInstrument = CodeGenOpts.JMCInstrument;
+   Options.XCOFFReadOnlyPointers = CodeGenOpts.XCOFFReadOnlyPointers;
++  // Must match TargetInfo::adjust() of targets with a mixed data model.
++  Options.OffloadHostPointers =
++      LangOpts.OpenMPIsTargetDevice && LangOpts.OpenMPOffloadMinPointerWidth;
+   Options.VecLib =
+       convertDriverVectorLibraryToVectorLibrary(CodeGenOpts.getVecLib());
+ 
+diff --git a/clang/test/CodeGen/RISCV/riscv32-host-pointers-obj.c b/clang/test/CodeGen/RISCV/riscv32-host-pointers-obj.c
+new file mode 100644
+index 000000000..3dc6fa2a6
+--- /dev/null
++++ b/clang/test/CodeGen/RISCV/riscv32-host-pointers-obj.c
+@@ -0,0 +1,5 @@
++// REQUIRES: riscv-registered-target
++// Clang and the RISC-V backend must agree on the device data layout.
++// RUN: %clang_cc1 -triple riscv32-unknown-elf -fopenmp -fopenmp-is-target-device \
++// RUN:   -aux-triple riscv64-unknown-linux-gnu -emit-obj %s -o %t.o
++int f(int x) { return x + 1; }
+diff --git a/clang/test/CodeGen/RISCV/riscv32-host-pointers.c b/clang/test/CodeGen/RISCV/riscv32-host-pointers.c
+new file mode 100644
+index 000000000..95841f727
+--- /dev/null
++++ b/clang/test/CodeGen/RISCV/riscv32-host-pointers.c
+@@ -0,0 +1,25 @@
++// RUN: %clang_cc1 -triple riscv32-unknown-elf -fopenmp -fopenmp-is-target-device \
++// RUN:   -aux-triple riscv64-unknown-linux-gnu -emit-llvm %s -o - \
++// RUN:   | FileCheck %s --check-prefix=OFFLOAD
++// RUN: %clang_cc1 -triple riscv32-unknown-elf -emit-llvm %s -o - \
++// RUN:   | FileCheck %s --check-prefix=PLAIN
++
++// The device of a 64-bit host gets the host address space in its data
++// layout; the same must hold for the backend, or Clang reports a data layout
++// mismatch when emitting an object.
++// OFFLOAD: target datalayout = "e-m:e-p:32:32-p1:64:64:64:32-i64:64-n32-S128"
++// PLAIN:   target datalayout = "e-m:e-p:32:32-i64:64-n32-S128"
++
++#define HOST __attribute__((address_space(1)))
++
++// OFFLOAD-LABEL: define {{.*}}i32 @load(i64 noundef %addr)
++// OFFLOAD: inttoptr i64 %{{.*}} to ptr addrspace(1)
++// OFFLOAD: load i32, ptr addrspace(1) %{{.*}}, align 4
++int load(unsigned long long addr) {
++  int HOST *p = (int HOST *)addr;
++  return *p;
++}
++
++// OFFLOAD-LABEL: define {{.*}}ptr addrspace(1) @widen(ptr noundef %d)
++// OFFLOAD: addrspacecast ptr %{{.*}} to ptr addrspace(1)
++int HOST *widen(int *d) { return (int HOST *)d; }
+diff --git a/clang/test/Sema/riscv32-host-pointers.c b/clang/test/Sema/riscv32-host-pointers.c
+new file mode 100644
+index 000000000..0a75929fd
+--- /dev/null
++++ b/clang/test/Sema/riscv32-host-pointers.c
+@@ -0,0 +1,40 @@
++// RUN: %clang_cc1 -triple riscv32-unknown-elf -fopenmp -fopenmp-is-target-device \
++// RUN:   -aux-triple riscv64-unknown-linux-gnu -fsyntax-only -verify=offload %s
++// RUN: %clang_cc1 -triple riscv32-unknown-elf -fsyntax-only -verify=plain \
++// RUN:   -DPLAIN %s
++
++// Mixed data model of an RV32 device offloaded from a 64-bit host: address
++// space 1 holds 64-bit host pointers. Native pointers stay 32-bit, and the two
++// kinds need explicit conversions. Plain RV32 code is unaffected.
++
++#define HOST __attribute__((address_space(1)))
++
++_Static_assert(sizeof(int *) == 4, "");
++
++#ifndef PLAIN
++_Static_assert(sizeof(int HOST *) == 8, "");
++_Static_assert(_Alignof(int HOST *) == 8, "");
++
++struct S {
++  int x;
++  int HOST *p; // offset 8, as `int *p` on an LP64 host
++};
++_Static_assert(sizeof(struct S) == 16, "");
++_Static_assert(__builtin_offsetof(struct S, p) == 8, "");
++
++typedef unsigned long long u64;
++
++int load(u64 addr) {
++  int HOST *p = (int HOST *)addr;
++  return p[1];
++}
++
++void convert(int *d, int HOST *h) {
++  h = d; // offload-error {{changes address space of pointer}}
++  h = (int HOST *)d;
++  d = (int *)h;
++}
++#else
++// plain-no-diagnostics
++_Static_assert(sizeof(int HOST *) == 4, "");
++#endif
+-- 
+2.43.0
+

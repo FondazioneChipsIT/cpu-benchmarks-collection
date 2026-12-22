@@ -1,0 +1,229 @@
+From 9061493e0f426cfeb9932640e074dafc059cdb64 Mon Sep 17 00:00:00 2001
+From: RV32 Offload <dev@example.com>
+Date: Tue, 15 Dec 2026 19:06:51 +0100
+Subject: [PATCH 01/15] [RISCV] Add 64-bit host pointers to the RV32 data
+ layout of offload devices
+
+An RV32 accelerator offloaded from a 64-bit host needs a way to hold host
+pointers: they may lie above 4 GiB and must keep their 64-bit size inside
+structures shared with an LP64 host. This follows the mixed-data-model
+approach (Kurth et al., CC'20): native pointers stay 32-bit in
+addrspace(0), and 64-bit host pointers live in addrspace(1).
+
+The host address space is opt-in, like the CHERI pure-capability address
+space:
+ * Triple::computeDataLayout() takes a new OffloadHostPointers flag
+   (default false). For RV32 it appends '-p1:64:64:64:32': 64-bit size and
+   alignment, so shared structures keep the host layout, and a 32-bit index
+   width, so arithmetic on host pointers stays 32-bit. Other targets ignore
+   the flag.
+ * llvm::TargetOptions gets an OffloadHostPointers bit, which
+   RISCVTargetMachine passes to computeDataLayout(). For llc and for LTO
+   links, the hidden option -riscv-host-pointers sets the same flag.
+ * RISCVTargetMachine::isNoopAddrSpaceCast() returns false when the two
+   address spaces have different pointer widths.
+
+Without the flag the RV32 data layout is unchanged.
+---
+ llvm/include/llvm/Target/TargetOptions.h       |  7 ++++++-
+ llvm/include/llvm/TargetParser/Triple.h        |  9 ++++++++-
+ llvm/lib/Target/RISCV/RISCVTargetMachine.cpp   | 17 ++++++++++++++---
+ llvm/lib/TargetParser/TargetDataLayout.cpp     | 15 ++++++++++++---
+ llvm/test/CodeGen/RISCV/host-ptr/datalayout.ll | 16 ++++++++++++++++
+ llvm/unittests/TargetParser/TripleTest.cpp     | 16 ++++++++++++++++
+ 6 files changed, 72 insertions(+), 8 deletions(-)
+ create mode 100644 llvm/test/CodeGen/RISCV/host-ptr/datalayout.ll
+
+diff --git a/llvm/include/llvm/Target/TargetOptions.h b/llvm/include/llvm/Target/TargetOptions.h
+index 4b5899266..651a8dc28 100644
+--- a/llvm/include/llvm/Target/TargetOptions.h
++++ b/llvm/include/llvm/Target/TargetOptions.h
+@@ -139,7 +139,7 @@ public:
+         DebugStrictDwarf(false), Hotpatch(false),
+         PPCGenScalarMASSEntries(false), JMCInstrument(false),
+         EnableCFIFixup(false), MisExpect(false), XCOFFReadOnlyPointers(false),
+-        VerifyArgABICompliance(true) {}
++        VerifyArgABICompliance(true), OffloadHostPointers(false) {}
+ 
+   /// DisableFramePointerElim - This returns true if frame pointer elimination
+   /// optimization should be disabled for the given machine function.
+@@ -346,6 +346,11 @@ public:
+   /// (lack) these extensions.
+   unsigned VerifyArgABICompliance : 1;
+ 
++  /// The code is for a device offloaded from a 64-bit host and uses the mixed
++  /// data model: address space 1 holds 64-bit host pointers (see
++  /// Triple::computeDataLayout). Currently used by 32-bit RISC-V only.
++  unsigned OffloadHostPointers : 1;
++
+   /// Name of the stack usage file (i.e., .su file) if user passes
+   /// -fstack-usage. If empty, it can be implied that -fstack-usage is not
+   /// passed on the command line.
+diff --git a/llvm/include/llvm/TargetParser/Triple.h b/llvm/include/llvm/TargetParser/Triple.h
+index 2fb28cfda..29c801d4e 100644
+--- a/llvm/include/llvm/TargetParser/Triple.h
++++ b/llvm/include/llvm/TargetParser/Triple.h
+@@ -1355,7 +1355,14 @@ public:
+ 
+   /// Compute the LLVM IR data layout string based on the triple. Some targets
+   /// customize the layout based on the ABIName string.
+-  LLVM_ABI std::string computeDataLayout(StringRef ABIName = "") const;
++  ///
++  /// \p OffloadHostPointers requests the mixed data model of a device that is
++  /// offloaded from a 64-bit host: address space 1 then holds 64-bit host
++  /// pointers. It is currently honoured for 32-bit RISC-V only and ignored
++  /// elsewhere.
++  LLVM_ABI std::string
++  computeDataLayout(StringRef ABIName = "",
++                    bool OffloadHostPointers = false) const;
+ };
+ 
+ } // namespace llvm
+diff --git a/llvm/lib/Target/RISCV/RISCVTargetMachine.cpp b/llvm/lib/Target/RISCV/RISCVTargetMachine.cpp
+index 701ed8bd8..69ce88d36 100644
+--- a/llvm/lib/Target/RISCV/RISCVTargetMachine.cpp
++++ b/llvm/lib/Target/RISCV/RISCVTargetMachine.cpp
+@@ -169,6 +169,11 @@ static std::unique_ptr<TargetLoweringObjectFile> createTLOF(const Triple &TT) {
+   return std::make_unique<RISCVELFTargetObjectFile>();
+ }
+ 
++static cl::opt<bool> EnableHostPointers(
++    "riscv-host-pointers", cl::Hidden, cl::init(false),
++    cl::desc("RV32: describe 64-bit host pointers in address space 1 (mixed "
++             "data model of a device offloaded from a 64-bit host)"));
++
+ RISCVTargetMachine::RISCVTargetMachine(const Target &T, const Triple &TT,
+                                        StringRef CPU, StringRef FS,
+                                        const TargetOptions &Options,
+@@ -176,8 +181,11 @@ RISCVTargetMachine::RISCVTargetMachine(const Target &T, const Triple &TT,
+                                        std::optional<CodeModel::Model> CM,
+                                        CodeGenOptLevel OL, bool JIT)
+     : CodeGenTargetMachineImpl(
+-          T, TT.computeDataLayout(Options.MCOptions.getABIName()), TT, CPU, FS,
+-          Options, getEffectiveRelocModel(TT, RM),
++          T,
++          TT.computeDataLayout(Options.MCOptions.getABIName(),
++                               Options.OffloadHostPointers ||
++                                   EnableHostPointers),
++          TT, CPU, FS, Options, getEffectiveRelocModel(TT, RM),
+           getEffectiveCodeModel(CM, CodeModel::Small), OL),
+       TLOF(createTLOF(TT)) {
+   initAsmInfo();
+@@ -284,9 +292,12 @@ RISCVTargetMachine::getTargetTransformInfo(const Function &F) const {
+ // for all memory accesses, so it is reasonable to assume that an
+ // implementation has no-op address space casts. If an implementation makes a
+ // change to this, they can override it here.
++// The exception is the mixed data model of an RV32 offload device, where
++// address space 1 holds 64-bit host pointers: casting between pointers of
++// different widths changes the bit width.
+ bool RISCVTargetMachine::isNoopAddrSpaceCast(unsigned SrcAS,
+                                              unsigned DstAS) const {
+-  return true;
++  return getPointerSizeInBits(SrcAS) == getPointerSizeInBits(DstAS);
+ }
+ 
+ ScheduleDAGInstrs *
+diff --git a/llvm/lib/TargetParser/TargetDataLayout.cpp b/llvm/lib/TargetParser/TargetDataLayout.cpp
+index a2125eeb8..b0fd646f9 100644
+--- a/llvm/lib/TargetParser/TargetDataLayout.cpp
++++ b/llvm/lib/TargetParser/TargetDataLayout.cpp
+@@ -279,7 +279,8 @@ static std::string computeAMDDataLayout(const Triple &TT) {
+          "v1024:1024-v2048:2048-n32:64-S32-A5-G1-ni:7:8:9";
+ }
+ 
+-static std::string computeRISCVDataLayout(const Triple &TT, StringRef ABIName) {
++static std::string computeRISCVDataLayout(const Triple &TT, StringRef ABIName,
++                                          bool OffloadHostPointers) {
+   if (TT.isOSBinFormatMachO()) {
+     assert(TT.isLittleEndian() && "Invalid endianness");
+     assert(TT.isArch32Bit() && "Invalid triple");
+@@ -301,6 +302,11 @@ static std::string computeRISCVDataLayout(const Triple &TT, StringRef ABIName) {
+   bool IsPureCapABI = ABIName.starts_with("il32pc64") ||
+                       ABIName.starts_with("l64pc128") ||
+                       ABIName.starts_with("cheriot");
++  // Mixed data model of an RV32 device offloaded from a 64-bit host:
++  // addrspace(1) holds 64-bit host pointers (64-bit size and alignment, so
++  // shared structures keep the LP64 host layout) with a 32-bit index width,
++  // so pointer arithmetic on them stays 32-bit.
++  bool HasHostPointers = OffloadHostPointers && TT.isRISCV32();
+ 
+   if (TT.isRISCV64()) {
+     Ret += "-p:64:64";
+@@ -310,6 +316,8 @@ static std::string computeRISCVDataLayout(const Triple &TT, StringRef ABIName) {
+   } else {
+     assert(TT.isRISCV32() && "only RV32 and RV64 are currently supported");
+     Ret += "-p:32:32";
++    if (HasHostPointers)
++      Ret += "-p1:64:64:64:32";
+     if (IsPureCapABI)
+       Ret += "-pe200:64:64:64:32";
+     Ret += "-i64:64-n32";
+@@ -552,7 +560,8 @@ static std::string computeVEDataLayout(const Triple &T) {
+   return Ret;
+ }
+ 
+-std::string Triple::computeDataLayout(StringRef ABIName) const {
++std::string Triple::computeDataLayout(StringRef ABIName,
++                                      bool OffloadHostPointers) const {
+   switch (getArch()) {
+   case Triple::arm:
+   case Triple::armeb:
+@@ -604,7 +613,7 @@ std::string Triple::computeDataLayout(StringRef ABIName) const {
+   case Triple::riscv64:
+   case Triple::riscv32be:
+   case Triple::riscv64be:
+-    return computeRISCVDataLayout(*this, ABIName);
++    return computeRISCVDataLayout(*this, ABIName, OffloadHostPointers);
+   case Triple::sparc:
+   case Triple::sparcv9:
+   case Triple::sparcel:
+diff --git a/llvm/test/CodeGen/RISCV/host-ptr/datalayout.ll b/llvm/test/CodeGen/RISCV/host-ptr/datalayout.ll
+new file mode 100644
+index 000000000..cebe3cf78
+--- /dev/null
++++ b/llvm/test/CodeGen/RISCV/host-ptr/datalayout.ll
+@@ -0,0 +1,16 @@
++; RUN: llc -mtriple=riscv32-unknown-elf -riscv-host-pointers \
++; RUN:   -stop-after=pre-isel-intrinsic-lowering < %s | FileCheck %s --check-prefix=HOSTPTR
++; RUN: llc -mtriple=riscv32-unknown-elf \
++; RUN:   -stop-after=pre-isel-intrinsic-lowering < %s | FileCheck %s --check-prefix=RV32
++; RUN: llc -mtriple=riscv64-unknown-elf -riscv-host-pointers \
++; RUN:   -stop-after=pre-isel-intrinsic-lowering < %s | FileCheck %s --check-prefix=RV64
++
++; An RV32 device offloaded from a 64-bit host describes 64-bit host pointers
++; (32-bit index width) in addrspace(1); plain RV32 and RV64 are unchanged.
++; HOSTPTR: target datalayout = "e-m:e-p:32:32-p1:64:64:64:32-i64:64-n32-S128"
++; RV32: target datalayout = "e-m:e-p:32:32-i64:64-n32-S128"
++; RV64: target datalayout = "e-m:e-p:64:64-i64:64-i128:128-n32:64-S128"
++
++define void @f() {
++  ret void
++}
+diff --git a/llvm/unittests/TargetParser/TripleTest.cpp b/llvm/unittests/TargetParser/TripleTest.cpp
+index ff090429d..bbc1a66c6 100644
+--- a/llvm/unittests/TargetParser/TripleTest.cpp
++++ b/llvm/unittests/TargetParser/TripleTest.cpp
+@@ -3565,4 +3565,20 @@ TEST(DataLayoutTest, CheriRISCV32) {
+               testing::HasSubstr("A200-P200-G200"));
+ }
+ 
++TEST(DataLayoutTest, RISCV32OffloadHostPointers) {
++  Triple RV32("riscv32-unknown-elf");
++  // By default RV32 has no host address space.
++  EXPECT_EQ(RV32.computeDataLayout("ilp32"), "e-m:e-p:32:32-i64:64-n32-S128");
++  // Offloaded from a 64-bit host: addrspace(1) holds 64-bit host pointers
++  // with a 32-bit index width.
++  EXPECT_EQ(RV32.computeDataLayout("ilp32", /*OffloadHostPointers=*/true),
++            "e-m:e-p:32:32-p1:64:64:64:32-i64:64-n32-S128");
++  EXPECT_EQ(RV32.computeDataLayout("ilp32e", /*OffloadHostPointers=*/true),
++            "e-m:e-p:32:32-p1:64:64:64:32-i64:64-n32-S32");
++  // The flag only affects RV32.
++  Triple RV64("riscv64-unknown-linux-gnu");
++  EXPECT_EQ(RV64.computeDataLayout("lp64d", /*OffloadHostPointers=*/true),
++            RV64.computeDataLayout("lp64d"));
++}
++
+ } // end anonymous namespace
+-- 
+2.43.0
+

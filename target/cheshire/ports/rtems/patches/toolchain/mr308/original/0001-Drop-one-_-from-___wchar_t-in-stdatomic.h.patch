@@ -1,0 +1,25 @@
+From af06cdbcd1fcc279cb6fc6108205af19b869105d Mon Sep 17 00:00:00 2001
+From: Daniel Kowalski <dkowalski@n7space.com>
+Date: Mon, 18 May 2026 11:03:35 +0200
+Subject: [PATCH] Drop one _ from ___wchar_t in stdatomic.h
+
+---
+ newlib/libc/include/stdatomic.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/newlib/libc/include/stdatomic.h b/newlib/libc/include/stdatomic.h
+index 67107f47e..40f2d269c 100644
+--- a/newlib/libc/include/stdatomic.h
++++ b/newlib/libc/include/stdatomic.h
+@@ -207,7 +207,7 @@ typedef _Atomic(unsigned char)		atomic_char8_t;
+ #endif
+ typedef _Atomic(__char16_t)		atomic_char16_t;
+ typedef _Atomic(__char32_t)		atomic_char32_t;
+-typedef _Atomic(___wchar_t)		atomic_wchar_t;
++typedef _Atomic(__wchar_t)		atomic_wchar_t;
+ typedef _Atomic(__int_least8_t)		atomic_int_least8_t;
+ typedef _Atomic(__uint_least8_t)	atomic_uint_least8_t;
+ typedef _Atomic(__int_least16_t)	atomic_int_least16_t;
+-- 
+2.54.0
+

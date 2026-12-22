@@ -1,0 +1,84 @@
+From 1661a376b18a27ceb315b7a6edd6aac3757a8cde Mon Sep 17 00:00:00 2001
+From: Riccardo Repetto <riccardo.repetto@chips.it>
+Date: Mon, 21 Dec 2026 17:25:05 +0100
+Subject: [PATCH] newlib: Make stdatomic.h self-contained
+
+The atomic_int_least8_t ... atomic_wchar_t typedefs used int_least8_t,
+int_fast8_t, intptr_t, size_t, ptrdiff_t, intmax_t, wchar_t and their
+unsigned variants, but stdatomic.h includes only <sys/cdefs.h> and
+<sys/_types.h>, which do not define them. GCC never reaches this header
+(it ships its own <stdatomic.h>), Clang does: its <stdatomic.h> includes
+the libc one with #include_next in hosted mode, and the build fails.
+
+Use the reserved names instead: __int_leastN_t, __intptr_t, __size_t,
+__intmax_t from <sys/_types.h>, and the compiler predefined macros
+__INT_FASTN_TYPE__, __PTRDIFF_TYPE__ and __WCHAR_TYPE__, which GCC and
+Clang both provide, for the types newlib has no reserved name for.
+
+rtems-source-builder MR !308 fixes the same problem for a later newlib
+(Use-stdatomic.h-from-FreeBSD-with-deps.patch); that patch does not
+apply to a7c61498.
+---
+ newlib/libc/include/stdatomic.h | 46 ++++++++++++++++-----------------
+ 1 file changed, 23 insertions(+), 23 deletions(-)
+
+diff --git a/newlib/libc/include/stdatomic.h b/newlib/libc/include/stdatomic.h
+index d64d066..5ddbfea 100644
+--- a/newlib/libc/include/stdatomic.h
++++ b/newlib/libc/include/stdatomic.h
+@@ -207,29 +207,29 @@ typedef _Atomic(unsigned char)          atomic_char8_t;
+ #endif
+ typedef _Atomic(__char16_t)             atomic_char16_t;
+ typedef _Atomic(__char32_t)             atomic_char32_t;
+-typedef _Atomic(wchar_t)		atomic_wchar_t;
+-typedef _Atomic(int_least8_t)		atomic_int_least8_t;
+-typedef _Atomic(uint_least8_t)		atomic_uint_least8_t;
+-typedef _Atomic(int_least16_t)		atomic_int_least16_t;
+-typedef _Atomic(uint_least16_t)		atomic_uint_least16_t;
+-typedef _Atomic(int_least32_t)		atomic_int_least32_t;
+-typedef _Atomic(uint_least32_t)		atomic_uint_least32_t;
+-typedef _Atomic(int_least64_t)		atomic_int_least64_t;
+-typedef _Atomic(uint_least64_t)		atomic_uint_least64_t;
+-typedef _Atomic(int_fast8_t)		atomic_int_fast8_t;
+-typedef _Atomic(uint_fast8_t)		atomic_uint_fast8_t;
+-typedef _Atomic(int_fast16_t)		atomic_int_fast16_t;
+-typedef _Atomic(uint_fast16_t)		atomic_uint_fast16_t;
+-typedef _Atomic(int_fast32_t)		atomic_int_fast32_t;
+-typedef _Atomic(uint_fast32_t)		atomic_uint_fast32_t;
+-typedef _Atomic(int_fast64_t)		atomic_int_fast64_t;
+-typedef _Atomic(uint_fast64_t)		atomic_uint_fast64_t;
+-typedef _Atomic(intptr_t)		atomic_intptr_t;
+-typedef _Atomic(uintptr_t)		atomic_uintptr_t;
+-typedef _Atomic(size_t)			atomic_size_t;
+-typedef _Atomic(ptrdiff_t)		atomic_ptrdiff_t;
+-typedef _Atomic(intmax_t)		atomic_intmax_t;
+-typedef _Atomic(uintmax_t)		atomic_uintmax_t;
++typedef _Atomic(__WCHAR_TYPE__)		atomic_wchar_t;
++typedef _Atomic(__int_least8_t)		atomic_int_least8_t;
++typedef _Atomic(__uint_least8_t)		atomic_uint_least8_t;
++typedef _Atomic(__int_least16_t)		atomic_int_least16_t;
++typedef _Atomic(__uint_least16_t)		atomic_uint_least16_t;
++typedef _Atomic(__int_least32_t)		atomic_int_least32_t;
++typedef _Atomic(__uint_least32_t)		atomic_uint_least32_t;
++typedef _Atomic(__int_least64_t)		atomic_int_least64_t;
++typedef _Atomic(__uint_least64_t)		atomic_uint_least64_t;
++typedef _Atomic(__INT_FAST8_TYPE__)		atomic_int_fast8_t;
++typedef _Atomic(__UINT_FAST8_TYPE__)		atomic_uint_fast8_t;
++typedef _Atomic(__INT_FAST16_TYPE__)		atomic_int_fast16_t;
++typedef _Atomic(__UINT_FAST16_TYPE__)		atomic_uint_fast16_t;
++typedef _Atomic(__INT_FAST32_TYPE__)		atomic_int_fast32_t;
++typedef _Atomic(__UINT_FAST32_TYPE__)		atomic_uint_fast32_t;
++typedef _Atomic(__INT_FAST64_TYPE__)		atomic_int_fast64_t;
++typedef _Atomic(__UINT_FAST64_TYPE__)		atomic_uint_fast64_t;
++typedef _Atomic(__intptr_t)		atomic_intptr_t;
++typedef _Atomic(__uintptr_t)		atomic_uintptr_t;
++typedef _Atomic(__size_t)			atomic_size_t;
++typedef _Atomic(__PTRDIFF_TYPE__)		atomic_ptrdiff_t;
++typedef _Atomic(__intmax_t)		atomic_intmax_t;
++typedef _Atomic(__uintmax_t)		atomic_uintmax_t;
+ 
+ /*
+  * 7.17.7 Operations on atomic types.
+-- 
+2.43.0
+

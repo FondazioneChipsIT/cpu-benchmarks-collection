@@ -1,0 +1,119 @@
+From 3a08701a1fbeade040d4ea52a28a1239dad9a9f2 Mon Sep 17 00:00:00 2001
+From: RV32 Offload <dev@example.com>
+Date: Tue, 15 Dec 2026 19:06:56 +0100
+Subject: [PATCH 06/15] [OpenMP][Clang] Predefine __host and __device for the
+ mixed data model
+
+When a 64-bit host offloads to a 32-bit RISC-V device
+(OpenMPOffloadMinPointerWidth != 0), predefine:
+ * __OPENMP_MIXED_DATA_MODEL__ on both sides;
+ * on the device, __host as __attribute__((address_space(1))) (a 64-bit
+   pointer into host memory) and __OPENMP_HOST_ADDRESS_SPACE__ as 1;
+ * __device as empty (native 32-bit pointers are the default), and __host
+   as empty on the host, so that sources shared with the device compile
+   there unchanged.
+
+Device code can then read and write host memory in place, e.g.
+  int __host *p = (int __host *)addr;   // addr is a uint64_t host address
+and data structures shared with the host can declare pointer members
+__host to keep the LP64 layout. No other compilation sees these macros.
+---
+ clang/lib/Frontend/InitPreprocessor.cpp       | 16 +++++++++++
+ .../OpenMP/riscv32_host_pointer_codegen.c     | 28 +++++++++++++++++++
+ .../Preprocessor/openmp-mixed-data-model.c    | 22 +++++++++++++++
+ 3 files changed, 66 insertions(+)
+ create mode 100644 clang/test/OpenMP/riscv32_host_pointer_codegen.c
+ create mode 100644 clang/test/Preprocessor/openmp-mixed-data-model.c
+
+diff --git a/clang/lib/Frontend/InitPreprocessor.cpp b/clang/lib/Frontend/InitPreprocessor.cpp
+index ec009211e..8b4cefdf8 100644
+--- a/clang/lib/Frontend/InitPreprocessor.cpp
++++ b/clang/lib/Frontend/InitPreprocessor.cpp
+@@ -1470,6 +1470,22 @@ static void InitializePredefinedMacros(const TargetInfo &TI,
+     }
+   }
+ 
++  // Mixed data model (a 64-bit host offloading to a 32-bit RISC-V device):
++  // `__host` marks a 64-bit pointer into host memory, which the device reaches
++  // through address space 1; `__device` marks a native pointer and is the
++  // default. On the host both expand to nothing, so that code shared with the
++  // device compiles there too.
++  if (LangOpts.OpenMP && LangOpts.OpenMPOffloadMinPointerWidth) {
++    Builder.defineMacro("__OPENMP_MIXED_DATA_MODEL__");
++    if (LangOpts.OpenMPIsTargetDevice) {
++      Builder.defineMacro("__OPENMP_HOST_ADDRESS_SPACE__", "1");
++      Builder.defineMacro("__host", "__attribute__((address_space(1)))");
++    } else {
++      Builder.defineMacro("__host", "");
++    }
++    Builder.defineMacro("__device", "");
++  }
++
+   // CUDA device path compilaton
+   if (LangOpts.CUDAIsDevice && !LangOpts.HIP) {
+     // The CUDA_ARCH value is set for the GPU target specified in the NVPTX
+diff --git a/clang/test/OpenMP/riscv32_host_pointer_codegen.c b/clang/test/OpenMP/riscv32_host_pointer_codegen.c
+new file mode 100644
+index 000000000..bfc6b12a6
+--- /dev/null
++++ b/clang/test/OpenMP/riscv32_host_pointer_codegen.c
+@@ -0,0 +1,28 @@
++// A target region can read host memory in place through a `__host` pointer.
++
++// RUN: %clang_cc1 -fopenmp -triple riscv64-unknown-linux-gnu \
++// RUN:   -fopenmp-targets=riscv32-unknown-elf -emit-llvm-bc %s -o %t-host.bc
++// RUN: %clang_cc1 -fopenmp -triple riscv32-unknown-elf \
++// RUN:   -aux-triple riscv64-unknown-linux-gnu -fopenmp-is-target-device \
++// RUN:   -fopenmp-host-ir-file-path %t-host.bc -emit-llvm %s -o - \
++// RUN:   | FileCheck %s --check-prefix=DEV
++// The same source compiles on the host, where __host is empty.
++// RUN: %clang_cc1 -fopenmp -triple riscv64-unknown-linux-gnu \
++// RUN:   -fopenmp-targets=riscv32-unknown-elf -fsyntax-only %s
++
++typedef unsigned long long u64;
++
++// DEV-LABEL: define weak_odr protected void @__omp_offloading_{{.*}}sum_l{{[0-9]+}}(ptr
++// DEV: inttoptr i64 %{{.*}} to ptr addrspace(1)
++// DEV: load i32, ptr addrspace(1)
++int sum(int *host_buf, int n) {
++  u64 addr = (u64)host_buf; // address of host memory, not mapped
++  int s = 0;
++#pragma omp target map(tofrom : s)
++  {
++    int __host *p = (int __host *)addr;
++    for (int i = 0; i < n; ++i)
++      s += p[i];
++  }
++  return s;
++}
+diff --git a/clang/test/Preprocessor/openmp-mixed-data-model.c b/clang/test/Preprocessor/openmp-mixed-data-model.c
+new file mode 100644
+index 000000000..467fd8c38
+--- /dev/null
++++ b/clang/test/Preprocessor/openmp-mixed-data-model.c
+@@ -0,0 +1,22 @@
++// RUN: %clang_cc1 -E -dM -fopenmp -triple riscv32-unknown-elf \
++// RUN:   -aux-triple riscv64-unknown-linux-gnu -fopenmp-is-target-device %s -o - \
++// RUN:   | FileCheck %s --check-prefixes=COMMON,DEV
++// RUN: %clang_cc1 -E -dM -fopenmp -triple riscv64-unknown-linux-gnu \
++// RUN:   -fopenmp-targets=riscv32-unknown-elf %s -o - \
++// RUN:   | FileCheck %s --check-prefixes=COMMON,HOST
++// Not defined without a mixed data model, nor without OpenMP.
++// RUN: %clang_cc1 -E -dM -fopenmp -triple riscv64-unknown-linux-gnu \
++// RUN:   -fopenmp-targets=riscv64-unknown-linux-gnu %s -o - \
++// RUN:   | FileCheck %s --check-prefix=NONE
++// RUN: %clang_cc1 -E -dM -triple riscv32-unknown-elf %s -o - \
++// RUN:   | FileCheck %s --check-prefix=NONE
++
++// COMMON: #define __OPENMP_MIXED_DATA_MODEL__ 1
++// DEV:    #define __OPENMP_HOST_ADDRESS_SPACE__ 1
++// HOST-NOT: #define __OPENMP_HOST_ADDRESS_SPACE__
++// COMMON: #define __device {{$}}
++// DEV:    #define __host __attribute__((address_space(1)))
++// HOST:   #define __host {{$}}
++
++// NONE-NOT: __OPENMP_MIXED_DATA_MODEL__
++// NONE-NOT: #define __host
+-- 
+2.43.0
+

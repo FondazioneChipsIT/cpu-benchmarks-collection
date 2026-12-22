@@ -1,0 +1,200 @@
+diff --git a/newlib/libc/include/machine/_default_types.h b/newlib/libc/include/machine/_default_types.h
+index 6137493be..11ff90beb 100644
+--- a/newlib/libc/include/machine/_default_types.h
++++ b/newlib/libc/include/machine/_default_types.h
+@@ -210,6 +210,86 @@ typedef __uint64_t __uint_least64_t;
+ #define ___int_least64_t_defined 1
+ #endif
+ 
++#ifdef __INT_FAST8_TYPE__
++typedef __INT_FAST8_TYPE__ __int_fast8_t;
++#ifdef __UINT_FAST8_TYPE__
++typedef __UINT_FAST8_TYPE__ __uint_fast8_t;
++#else
++typedef unsigned __INT_FAST8_TYPE__ __uint_fast8_t;
++#endif
++#define ___int_fast8_t_defined 1
++#elif defined(___int8_t_defined)
++typedef __int8_t __int_fast8_t;
++typedef __uint8_t __uint_fast8_t;
++#define ___int_fast8_t_defined 1
++#elif defined(___int16_t_defined)
++typedef __int16_t __int_fast8_t;
++typedef __uint16_t __uint_fast8_t;
++#define ___int_fast8_t_defined 1
++#elif defined(___int32_t_defined)
++typedef __int32_t __int_fast8_t;
++typedef __uint32_t __uint_fast8_t;
++#define ___int_fast8_t_defined 1
++#elif defined(___int64_t_defined)
++typedef __int64_t __int_fast8_t;
++typedef __uint64_t __uint_fast8_t;
++#define ___int_fast8_t_defined 1
++#endif
++
++#ifdef __INT_FAST16_TYPE__
++typedef __INT_FAST16_TYPE__ __int_fast16_t;
++#ifdef __UINT_FAST16_TYPE__
++typedef __UINT_FAST16_TYPE__ __uint_fast16_t;
++#else
++typedef unsigned __INT_FAST16_TYPE__ __uint_fast16_t;
++#endif
++#define ___int_fast16_t_defined 1
++#elif defined(___int16_t_defined)
++typedef __int16_t __int_fast16_t;
++typedef __uint16_t __uint_fast16_t;
++#define ___int_fast16_t_defined 1
++#elif defined(___int32_t_defined)
++typedef __int32_t __int_fast16_t;
++typedef __uint32_t __uint_fast16_t;
++#define ___int_fast16_t_defined 1
++#elif defined(___int64_t_defined)
++typedef __int64_t __int_fast16_t;
++typedef __uint64_t __uint_fast16_t;
++#define ___int_fast16_t_defined 1
++#endif
++
++#ifdef __INT_FAST32_TYPE__
++typedef __INT_FAST32_TYPE__ __int_fast32_t;
++#ifdef __UINT_FAST32_TYPE__
++typedef __UINT_FAST32_TYPE__ __uint_fast32_t;
++#else
++typedef unsigned __INT_FAST32_TYPE__ __uint_fast32_t;
++#endif
++#define ___int_fast32_t_defined 1
++#elif defined(___int32_t_defined)
++typedef __int32_t __int_fast32_t;
++typedef __uint32_t __uint_fast32_t;
++#define ___int_fast32_t_defined 1
++#elif defined(___int64_t_defined)
++typedef __int64_t __int_fast32_t;
++typedef __uint64_t __uint_fast32_t;
++#define ___int_fast32_t_defined 1
++#endif
++
++#ifdef __INT_FAST64_TYPE__
++typedef __INT_FAST64_TYPE__ __int_fast64_t;
++#ifdef __UINT_FAST64_TYPE__
++typedef __UINT_FAST64_TYPE__ __uint_fast64_t;
++#else
++typedef unsigned __INT_FAST64_TYPE__ __uint_fast64_t;
++#endif
++#define ___int_fast64_t_defined 1
++#elif defined(___int64_t_defined)
++typedef __int64_t __int_fast64_t;
++typedef __uint64_t __uint_fast64_t;
++#define ___int_fast64_t_defined 1
++#endif
++
+ #if defined(__INTMAX_TYPE__)
+ typedef __INTMAX_TYPE__ __intmax_t;
+ #elif __have_longlong64
+@@ -241,6 +321,34 @@ typedef long __intptr_t;
+ typedef unsigned long __uintptr_t;
+ #endif
+ 
++#ifdef __PTRDIFF_TYPE__
++typedef __PTRDIFF_TYPE__ __ptrdiff_t;
++#else
++typedef long int __ptrdiff_t;
++#endif
++
++#ifdef __WCHAR_TYPE__
++typedef __WCHAR_TYPE__ __wchar_t;
++#elif defined (__WCHAR_MAX__) && __WCHAR_MAX__ == 0xffff
++typedef short unsigned int __wchar_t;
++#else
++typedef int __wchar_t;
++#endif
++
++/* clang already defines these types in C++ mode */
++#if !defined(__clang__) || !defined(__cplusplus)
++#ifdef __CHAR16_TYPE__
++typedef __CHAR16_TYPE__		__char16_t;
++#else
++typedef __uint_least16_t        __char16_t;
++#endif
++#ifdef __CHAR32_TYPE__
++typedef __CHAR32_TYPE__		__char32_t;
++#else
++typedef __uint_least32_t        __char32_t;
++#endif
++#endif
++
+ #undef __EXP
+ 
+ #ifdef __cplusplus
+diff --git a/newlib/libc/include/stdatomic.h b/newlib/libc/include/stdatomic.h
+index 13d1e1762..67107f47e 100644
+--- a/newlib/libc/include/stdatomic.h
++++ b/newlib/libc/include/stdatomic.h
+@@ -54,6 +54,9 @@
+ #ifdef __GCC_ATOMIC_CHAR_LOCK_FREE
+ #define	ATOMIC_CHAR_LOCK_FREE		__GCC_ATOMIC_CHAR_LOCK_FREE
+ #endif
++#if __ISO_C_VISIBLE >= 2023 && defined(__GCC_ATOMIC_CHAR8_T_LOCK_FREE)
++#define	ATOMIC_CHAR8_T_LOCK_FREE	__GCC_ATOMIC_CHAR8_T_LOCK_FREE
++#endif
+ #ifdef __GCC_ATOMIC_CHAR16_T_LOCK_FREE
+ #define	ATOMIC_CHAR16_T_LOCK_FREE	__GCC_ATOMIC_CHAR16_T_LOCK_FREE
+ #endif
+@@ -199,33 +202,34 @@ typedef _Atomic(long)			atomic_long;
+ typedef _Atomic(unsigned long)		atomic_ulong;
+ typedef _Atomic(long long)		atomic_llong;
+ typedef _Atomic(unsigned long long)	atomic_ullong;
+-#if 0
++#if __ISO_C_VISIBLE >= 2023
++typedef _Atomic(unsigned char)		atomic_char8_t;
++#endif
+ typedef _Atomic(__char16_t)		atomic_char16_t;
+ typedef _Atomic(__char32_t)		atomic_char32_t;
+-#endif
+-typedef _Atomic(wchar_t)		atomic_wchar_t;
+-typedef _Atomic(int_least8_t)		atomic_int_least8_t;
+-typedef _Atomic(uint_least8_t)		atomic_uint_least8_t;
+-typedef _Atomic(int_least16_t)		atomic_int_least16_t;
+-typedef _Atomic(uint_least16_t)		atomic_uint_least16_t;
+-typedef _Atomic(int_least32_t)		atomic_int_least32_t;
+-typedef _Atomic(uint_least32_t)		atomic_uint_least32_t;
+-typedef _Atomic(int_least64_t)		atomic_int_least64_t;
+-typedef _Atomic(uint_least64_t)		atomic_uint_least64_t;
+-typedef _Atomic(int_fast8_t)		atomic_int_fast8_t;
+-typedef _Atomic(uint_fast8_t)		atomic_uint_fast8_t;
+-typedef _Atomic(int_fast16_t)		atomic_int_fast16_t;
+-typedef _Atomic(uint_fast16_t)		atomic_uint_fast16_t;
+-typedef _Atomic(int_fast32_t)		atomic_int_fast32_t;
+-typedef _Atomic(uint_fast32_t)		atomic_uint_fast32_t;
+-typedef _Atomic(int_fast64_t)		atomic_int_fast64_t;
+-typedef _Atomic(uint_fast64_t)		atomic_uint_fast64_t;
+-typedef _Atomic(intptr_t)		atomic_intptr_t;
+-typedef _Atomic(uintptr_t)		atomic_uintptr_t;
+-typedef _Atomic(size_t)			atomic_size_t;
+-typedef _Atomic(ptrdiff_t)		atomic_ptrdiff_t;
+-typedef _Atomic(intmax_t)		atomic_intmax_t;
+-typedef _Atomic(uintmax_t)		atomic_uintmax_t;
++typedef _Atomic(___wchar_t)		atomic_wchar_t;
++typedef _Atomic(__int_least8_t)		atomic_int_least8_t;
++typedef _Atomic(__uint_least8_t)	atomic_uint_least8_t;
++typedef _Atomic(__int_least16_t)	atomic_int_least16_t;
++typedef _Atomic(__uint_least16_t)	atomic_uint_least16_t;
++typedef _Atomic(__int_least32_t)	atomic_int_least32_t;
++typedef _Atomic(__uint_least32_t)	atomic_uint_least32_t;
++typedef _Atomic(__int_least64_t)	atomic_int_least64_t;
++typedef _Atomic(__uint_least64_t)	atomic_uint_least64_t;
++typedef _Atomic(__int_fast8_t)		atomic_int_fast8_t;
++typedef _Atomic(__uint_fast8_t)		atomic_uint_fast8_t;
++typedef _Atomic(__int_fast16_t)		atomic_int_fast16_t;
++typedef _Atomic(__uint_fast16_t)	atomic_uint_fast16_t;
++typedef _Atomic(__int_fast32_t)		atomic_int_fast32_t;
++typedef _Atomic(__uint_fast32_t)	atomic_uint_fast32_t;
++typedef _Atomic(__int_fast64_t)		atomic_int_fast64_t;
++typedef _Atomic(__uint_fast64_t)	atomic_uint_fast64_t;
++typedef _Atomic(__intptr_t)		atomic_intptr_t;
++typedef _Atomic(__uintptr_t)		atomic_uintptr_t;
++typedef _Atomic(__size_t)		atomic_size_t;
++typedef _Atomic(__ptrdiff_t)		atomic_ptrdiff_t;
++typedef _Atomic(__intmax_t)		atomic_intmax_t;
++typedef _Atomic(__uintmax_t)		atomic_uintmax_t;
+ 
+ /*
+  * 7.17.7 Operations on atomic types.

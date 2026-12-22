@@ -1,0 +1,64 @@
+From 9f48391663526aa04a6b02b01c055c715567f252 Mon Sep 17 00:00:00 2001
+From: Daniel Kowalski <dkowalski@n7space.com>
+Date: Tue, 21 Apr 2026 19:51:23 +0200
+Subject: [PATCH 102/102] [CMake] Add a platform module for RTEMS
+
+Let the runtimes build (compiler-rt builtins) run with
+CMAKE_SYSTEM_NAME=RTEMS: static libraries only, POSIX-like search paths.
+CMake finds the module through CMAKE_MODULE_PATH=<llvm-project>/cmake/Modules.
+
+Taken from rtems-source-builder MR !308 (patch 1003).
+---
+ cmake/Modules/Platform/RTEMS.cmake | 40 ++++++++++++++++++++++++++++++
+ 1 file changed, 40 insertions(+)
+ create mode 100644 cmake/Modules/Platform/RTEMS.cmake
+
+diff --git a/cmake/Modules/Platform/RTEMS.cmake b/cmake/Modules/Platform/RTEMS.cmake
+new file mode 100644
+index 000000000000..3499f86bf317
+--- /dev/null
++++ b/cmake/Modules/Platform/RTEMS.cmake
+@@ -0,0 +1,40 @@
++# CMake platform module for RTEMS (Real-Time Executive for Multiprocessing Systems).
++# RTEMS is a POSIX-compliant real-time operating system for embedded systems.
++# Used when CMAKE_SYSTEM_NAME is set to "RTEMS".
++
++if(__RTEMS_CMAKE_INCLUDED)
++  return()
++endif()
++set(__RTEMS_CMAKE_INCLUDED TRUE)
++
++set(RTEMS 1)
++set(UNIX  1)
++
++set(CMAKE_EXECUTABLE_SUFFIX ".exe")
++
++# RTEMS targets typically use static libraries only
++set_property(GLOBAL PROPERTY TARGET_SUPPORTS_SHARED_LIBS FALSE)
++
++set(CMAKE_SHARED_LIBRARY_C_FLAGS "")
++set(CMAKE_SHARED_LIBRARY_CREATE_C_FLAGS "")
++set(CMAKE_SHARED_LIBRARY_LINK_C_FLAGS "")
++set(CMAKE_SHARED_LIBRARY_RUNTIME_C_FLAG "")
++set(CMAKE_SHARED_LIBRARY_RUNTIME_C_FLAG_SEP "")
++set(CMAKE_SHARED_LIBRARY_PREFIX "lib")
++set(CMAKE_SHARED_LIBRARY_SUFFIX ".a")
++set(CMAKE_SHARED_MODULE_PREFIX "lib")
++set(CMAKE_SHARED_MODULE_SUFFIX ".a")
++
++set(CMAKE_STATIC_LIBRARY_PREFIX "lib")
++set(CMAKE_STATIC_LIBRARY_SUFFIX ".a")
++
++set(CMAKE_LINK_LIBRARY_SUFFIX "")
++set(CMAKE_DL_LIBS "")
++
++set(CMAKE_FIND_LIBRARY_PREFIXES "lib")
++set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
++
++# Standard POSIX-like paths within the sysroot
++set(CMAKE_SYSTEM_INCLUDE_PATH /include)
++set(CMAKE_SYSTEM_LIBRARY_PATH /lib)
++set(CMAKE_SYSTEM_PROGRAM_PATH /bin)
+-- 
+2.43.0
+

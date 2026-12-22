@@ -1,0 +1,42 @@
+From 9eade41ed63827706112cdbdbcba38ca8a779bb3 Mon Sep 17 00:00:00 2001
+From: Riccardo Repetto <riccardo.repetto@chips.it>
+Date: Mon, 21 Dec 2026 17:20:56 +0100
+Subject: [PATCH] newlib: Do not call _init() and _fini() on RISC-V RTEMS
+
+RISC-V RTEMS uses __libc_init_array() and __libc_fini_array() to run
+the .init_array and .fini_array entries (CPU_USE_LIBC_INIT_FINI_ARRAY).
+With _HAVE_INIT_FINI they also call _init() and _fini(), which the GCC
+start files (crti.o) provide as empty functions. A Clang toolchain with
+compiler-rt has no such start files, so the link fails. Skipping the two
+calls does not change the behaviour with GCC.
+
+Same approach as the SPARC patch of rtems-source-builder MR !308
+(0001-newlib-Do-not-call-_init-and-_fini-on-SPARC-RTEMS.patch), written
+separately for RISC-V.
+---
+ newlib/configure.host | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/newlib/configure.host b/newlib/configure.host
+index 960cca2..8c12cf8 100644
+--- a/newlib/configure.host
++++ b/newlib/configure.host
+@@ -624,6 +624,15 @@ case "${host}" in
+ newlib_cflags="${newlib_cflags} -DCLOCK_PROVIDED -DMALLOC_PROVIDED -DEXIT_PROVIDED -DSIGNAL_PROVIDED -DGETREENT_PROVIDED -DREENTRANT_SYSCALLS_PROVIDED -DHAVE_NANOSLEEP -DHAVE_BLKSIZE -DHAVE_FCNTL -DHAVE_ASSERT_FUNC"
+         # turn off unsupported items in posix directory 
+ 	newlib_cflags="${newlib_cflags} -D_NO_GETLOGIN -D_NO_GETPWENT -D_NO_GETUT -D_NO_GETPASS -D_NO_SIGSET -D_NO_WORDEXP -D_NO_POPEN -D_NO_POSIX_SPAWN"
++	# RISC-V RTEMS runs constructors and destructors only through
++	# .init_array/.fini_array (CPU_USE_LIBC_INIT_FINI_ARRAY).  The start
++	# files of GCC provide empty _init()/_fini(), a toolchain without them
++	# (Clang with compiler-rt) does not.
++	case "${host_cpu}" in
++	  riscv*)
++	    have_init_fini=no
++	    ;;
++	esac
+ 	;;
+ # VxWorks supplies its own version of malloc, and the newlib one
+ # doesn't work because VxWorks does not have sbrk.
+-- 
+2.43.0
+

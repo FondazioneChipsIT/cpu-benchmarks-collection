@@ -1,0 +1,5 @@
+UdIbHSnhqZhLvPUxrwom9Y9VKGofsRwLbFusBZiCumJHqRxg0iU2YnKMZ1SYRvPk13J6GBLXyj/xWsq5WDlnZw==  0001-Drop-one-_-from-___wchar_t-in-stdatomic.h.patch
+BxQfDgUm2e+EgsIMhpCFVN4BsUhS/vxoOMIIShcgtfVlS/Xxp+TbMtoYBY4k+ZwIpVBtc5hDjpgQB8gBHjiGXg==  0001-Fixed-quotes-around-include-path-in-riscv-setjmp.S-m.patch
+CUmMJri7jM2TYr7bkO77VSUJo7FwcH0leNObyao5aI+navRW0pheZ2esn0IxRi6QR1A27+cwzql/3ANWpKZ+AA==  1001-Added-missing-options-for-RTEMS-targets-__rtems__-ma.patch
+SgsozuHRzmyIm+OeSabmJzJtW1yB21Tkrk9W2dRYNKqfpNtH1TWxSHoOqsfFQ0EHr8qhABRcTLF55lrNfghEfQ==  1003-Add-cmake-platform-for-RTEMS.patch
+bByCAXCQEpPvwFV6wG2HpOyz8pAKbFNMw63G59g5qvebQ9rlZ6/tfvoZG+uORH1q56Ywe+Ry0ZafcumU+u5j4g==  Use-stdatomic.h-from-FreeBSD-with-deps.patch

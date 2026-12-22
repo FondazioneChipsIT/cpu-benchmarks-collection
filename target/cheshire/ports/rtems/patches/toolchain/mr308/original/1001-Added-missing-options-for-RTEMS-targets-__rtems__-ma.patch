@@ -1,0 +1,35 @@
+From 78df13be7b54ed8da4d5b5b91baa5d3dc868eb6a Mon Sep 17 00:00:00 2001
+From: Daniel Kowalski <dkowalski@n7space.com>
+Date: Wed, 15 Apr 2026 20:34:59 +0200
+Subject: [PATCH 1001/1009] Added missing options for RTEMS targets (__rtems__
+ macro)
+
+---
+ clang/lib/Basic/Targets.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/clang/lib/Basic/Targets.cpp b/clang/lib/Basic/Targets.cpp
+index 8c01cfca8ccb..363474709342 100644
+--- a/clang/lib/Basic/Targets.cpp
++++ b/clang/lib/Basic/Targets.cpp
+@@ -440,6 +440,8 @@ std::unique_ptr<TargetInfo> AllocateTarget(const llvm::Triple &Triple,
+ 
+   case llvm::Triple::riscv32:
+     switch (os) {
++    case llvm::Triple::RTEMS:
++      return std::make_unique<RTEMSTargetInfo<RISCV32TargetInfo>>(Triple, Opts);
+     case llvm::Triple::NetBSD:
+       return std::make_unique<NetBSDTargetInfo<RISCV32TargetInfo>>(Triple,
+                                                                    Opts);
+@@ -459,6 +461,8 @@ std::unique_ptr<TargetInfo> AllocateTarget(const llvm::Triple &Triple,
+ 
+   case llvm::Triple::riscv64:
+     switch (os) {
++    case llvm::Triple::RTEMS:
++      return std::make_unique<RTEMSTargetInfo<RISCV64TargetInfo>>(Triple, Opts);
+     case llvm::Triple::FreeBSD:
+       return std::make_unique<FreeBSDTargetInfo<RISCV64TargetInfo>>(Triple,
+                                                                     Opts);
+-- 
+2.55.0
+

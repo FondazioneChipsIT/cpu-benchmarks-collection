@@ -1,0 +1,41 @@
+From 0bc022f90c9738316f9c818ddea76bb826558947 Mon Sep 17 00:00:00 2001
+From: Daniel Kowalski <dkowalski@n7space.com>
+Date: Wed, 15 Apr 2026 20:34:59 +0200
+Subject: [PATCH 101/102] [Clang][RISCV] Use RTEMSTargetInfo for
+ riscv32/riscv64 RTEMS targets
+
+AllocateTarget() had no RTEMS case for riscv32 and riscv64, so
+--target=riscv64-unknown-rtems7 got a plain RISCV64TargetInfo and Clang
+did not predefine __rtems__ (or _GNU_SOURCE in C++). RTEMS and newlib
+headers rely on __rtems__.
+
+Taken from rtems-source-builder MR !308 (patch 1001).
+---
+ clang/lib/Basic/Targets.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/clang/lib/Basic/Targets.cpp b/clang/lib/Basic/Targets.cpp
+index ed88ae7173ba..559ed74847d4 100644
+--- a/clang/lib/Basic/Targets.cpp
++++ b/clang/lib/Basic/Targets.cpp
+@@ -440,6 +440,8 @@ std::unique_ptr<TargetInfo> AllocateTarget(const llvm::Triple &Triple,
+ 
+   case llvm::Triple::riscv32:
+     switch (os) {
++    case llvm::Triple::RTEMS:
++      return std::make_unique<RTEMSTargetInfo<RISCV32TargetInfo>>(Triple, Opts);
+     case llvm::Triple::NetBSD:
+       return std::make_unique<NetBSDTargetInfo<RISCV32TargetInfo>>(Triple,
+                                                                    Opts);
+@@ -459,6 +461,8 @@ std::unique_ptr<TargetInfo> AllocateTarget(const llvm::Triple &Triple,
+ 
+   case llvm::Triple::riscv64:
+     switch (os) {
++    case llvm::Triple::RTEMS:
++      return std::make_unique<RTEMSTargetInfo<RISCV64TargetInfo>>(Triple, Opts);
+     case llvm::Triple::FreeBSD:
+       return std::make_unique<FreeBSDTargetInfo<RISCV64TargetInfo>>(Triple,
+                                                                     Opts);
+-- 
+2.43.0
+

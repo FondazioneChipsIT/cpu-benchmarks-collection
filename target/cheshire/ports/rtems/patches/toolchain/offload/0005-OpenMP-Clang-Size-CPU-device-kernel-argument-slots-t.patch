@@ -1,0 +1,125 @@
+From 79e27c1c8e14b94f00940882a4c66f4a83e613a3 Mon Sep 17 00:00:00 2001
+From: RV32 Offload <dev@example.com>
+Date: Tue, 15 Dec 2026 19:06:55 +0100
+Subject: [PATCH 05/15] [OpenMP][Clang] Size CPU-device kernel argument slots
+ to the host pointer
+
+CPU-like offload devices receive their kernel arguments as one pointer to a
+flat array of intptr_t slots (GenerateOpenMPCapturedStmtFunctionAggregate),
+which libomptarget fills with host void * values. On a 32-bit device
+offloaded from a 64-bit host, the device code walked that array with a
+4-byte stride and read garbage from the second argument on.
+
+When compiling for the device, use the wider of the device and aux (host)
+pointer widths as the slot type. On a little-endian device a 32-bit pointer
+or a scalar captured by copy (now at most 32 bits, see the previous patch)
+sits in the low half of its 64-bit slot, so the rest of the argument
+handling is unchanged. Homogeneous configurations are unchanged.
+---
+ clang/lib/CodeGen/CGStmtOpenMP.cpp            | 31 ++++++++++++++++---
+ .../riscv32_target_kernel_args_codegen.c      | 30 ++++++++++++++++++
+ 2 files changed, 56 insertions(+), 5 deletions(-)
+ create mode 100644 clang/test/OpenMP/riscv32_target_kernel_args_codegen.c
+
+diff --git a/clang/lib/CodeGen/CGStmtOpenMP.cpp b/clang/lib/CodeGen/CGStmtOpenMP.cpp
+index 314f4e14d..58826bd6a 100644
+--- a/clang/lib/CodeGen/CGStmtOpenMP.cpp
++++ b/clang/lib/CodeGen/CGStmtOpenMP.cpp
+@@ -719,6 +719,24 @@ static llvm::Function *emitOutlinedFunctionPrologue(
+   return F;
+ }
+ 
++/// Returns the type of one slot of the flat argument array that a CPU-like
++/// offload device receives from the offloading runtime. The runtime fills the
++/// array with host `void *`-sized values, so with a mixed data model (e.g. a
++/// 64-bit host and a 32-bit RISC-V device) each slot is wider than the device
++/// intptr_t. Values narrower than a slot live in its low-order bytes, which
++/// requires a little-endian device.
++static llvm::IntegerType *getKernelArgSlotType(CodeGenFunction &CGF) {
++  unsigned SlotBits = CGF.CGM.getDataLayout().getPointerSizeInBits(0);
++  if (CGF.getLangOpts().OpenMPIsTargetDevice)
++    if (const TargetInfo *Aux = CGF.getContext().getAuxTargetInfo())
++      SlotBits =
++          std::max<unsigned>(SlotBits, Aux->getPointerWidth(LangAS::Default));
++  assert((SlotBits == CGF.CGM.getDataLayout().getPointerSizeInBits(0) ||
++          CGF.CGM.getDataLayout().isLittleEndian()) &&
++         "mixed data model offloading requires a little-endian device");
++  return CGF.Builder.getIntNTy(SlotBits);
++}
++
+ static llvm::Function *emitOutlinedFunctionPrologueAggregate(
+     CodeGenFunction &CGF, FunctionArgList &Args,
+     llvm::MapVector<const Decl *, std::pair<const VarDecl *, Address>>
+@@ -751,17 +769,19 @@ static llvm::Function *emitOutlinedFunctionPrologueAggregate(
+   Address ContextAddr = CGF.GetAddrOfLocalVar(CD->getContextParam());
+   ContextV = CGF.Builder.CreateLoad(ContextAddr);
+ 
+-  // The runtime passes arguments as a flat array of promoted intptr_t values.
+-  llvm::Type *IntPtrTy = CGF.IntPtrTy;
++  // The runtime passes arguments as a flat array of promoted intptr_t values
++  // (host intptr_t when the host pointers are wider than the device ones).
++  llvm::Type *SlotTy = getKernelArgSlotType(CGF);
+   llvm::Type *PtrTy = CGF.Builder.getPtrTy();
+   llvm::Align PtrAlign = CGM.getDataLayout().getPointerABIAlignment(0);
+-  CharUnits SlotAlign = CharUnits::fromQuantity(PtrAlign.value());
++  CharUnits SlotAlign = CharUnits::fromQuantity(
++      std::max(PtrAlign, CGM.getDataLayout().getABITypeAlign(SlotTy)).value());
+ 
+   for (auto [FD, C, FieldIdx] :
+        llvm::zip(RD->fields(), CS.captures(),
+                  llvm::seq<unsigned>(RD->getNumFields()))) {
+     llvm::Value *Slot =
+-        CGF.Builder.CreateConstInBoundsGEP1_32(IntPtrTy, ContextV, FieldIdx);
++        CGF.Builder.CreateConstInBoundsGEP1_32(SlotTy, ContextV, FieldIdx);
+ 
+     // Generate the appropriate load from the GEP into the __context struct.
+     // This includes all of the user arguments as well as the implicit kernel
+@@ -974,7 +994,8 @@ llvm::Function *CodeGenFunction::GenerateOpenMPCapturedStmtFunctionAggregate(
+       if (Param == CD->getContextParam())
+         continue;
+       llvm::Value *ParamAddr = Builder.CreateConstInBoundsGEP1_32(
+-          IntPtrTy, ContextV, FieldIdx, Twine(Param->getName()) + ".addr");
++          getKernelArgSlotType(*this), ContextV, FieldIdx,
++          Twine(Param->getName()) + ".addr");
+       llvm::Value *ParamVal = Builder.CreateAlignedLoad(
+           Builder.getPtrTy(), ParamAddr,
+           CGM.getDataLayout().getPointerABIAlignment(0), Param->getName());
+diff --git a/clang/test/OpenMP/riscv32_target_kernel_args_codegen.c b/clang/test/OpenMP/riscv32_target_kernel_args_codegen.c
+new file mode 100644
+index 000000000..38fe2d6b8
+--- /dev/null
++++ b/clang/test/OpenMP/riscv32_target_kernel_args_codegen.c
+@@ -0,0 +1,30 @@
++// The offloading runtime passes kernel arguments to CPU-like devices as a
++// flat array of host-pointer-sized slots. On a 32-bit RISC-V device offloaded
++// from a 64-bit host the slots are therefore 64 bits wide.
++
++// RUN: %clang_cc1 -fopenmp -triple riscv64-unknown-linux-gnu \
++// RUN:   -fopenmp-targets=riscv32-unknown-elf -emit-llvm-bc %s -o %t-host.bc
++// RUN: %clang_cc1 -fopenmp -triple riscv32-unknown-elf \
++// RUN:   -aux-triple riscv64-unknown-linux-gnu -fopenmp-is-target-device \
++// RUN:   -fopenmp-host-ir-file-path %t-host.bc -emit-llvm %s -o - \
++// RUN:   | FileCheck %s --check-prefix=MIXED
++
++// A homogeneous 32-bit configuration keeps 32-bit slots.
++// RUN: %clang_cc1 -fopenmp -triple i386-pc-linux-gnu \
++// RUN:   -fopenmp-targets=i386-pc-linux-gnu -emit-llvm-bc %s -o %t-host32.bc
++// RUN: %clang_cc1 -fopenmp -triple i386-pc-linux-gnu \
++// RUN:   -aux-triple i386-pc-linux-gnu -fopenmp-is-target-device \
++// RUN:   -fopenmp-host-ir-file-path %t-host32.bc -emit-llvm %s -o - \
++// RUN:   | FileCheck %s --check-prefix=I386
++
++// MIXED-LABEL: define weak_odr protected void @__omp_offloading_{{.*}}kernel_l{{[0-9]+}}(ptr
++// MIXED:         getelementptr inbounds i64, ptr %{{.*}}, i32 1
++// MIXED-NOT:     getelementptr inbounds i32, ptr %{{.*}}, i32 1
++// I386-LABEL: define weak_odr protected void @__omp_offloading_{{.*}}kernel_l{{[0-9]+}}(ptr
++// I386:         getelementptr inbounds i32, ptr %{{.*}}, i32 1
++
++void kernel(int *a, int n) {
++#pragma omp target map(tofrom : a[0:n]) firstprivate(n)
++  for (int i = 0; i < n; ++i)
++    a[i] += i;
++}
+-- 
+2.43.0
+

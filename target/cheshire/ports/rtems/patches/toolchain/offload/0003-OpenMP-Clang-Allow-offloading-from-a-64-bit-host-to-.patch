@@ -1,0 +1,212 @@
+From 26de507635fb7ebf30e2182a3eb1fd429d66ffa4 Mon Sep 17 00:00:00 2001
+From: RV32 Offload <dev@example.com>
+Date: Tue, 15 Dec 2026 19:06:53 +0100
+Subject: [PATCH 03/15] [OpenMP][Clang] Allow offloading from a 64-bit host to
+ a 32-bit RISC-V device
+
+Upstream Clang rejects OpenMP offloading between a host and a target whose
+pointer widths differ, and it does not list RISC-V as an offload target.
+This patch adds support for an RV64 (or any 64-bit) host driving an RV32
+accelerator, e.g. a CV32E40P cluster:
+
+ * Accept riscv64 targets (generic CPU offloading, already supported by
+   the host plugin) and riscv32 targets.
+ * Allow a pointer-width mismatch only when the device is riscv32 and the
+   host is 64-bit. All other pairs are still diagnosed.
+ * Record the narrowest pointer width in the new LangOption
+   OpenMPOffloadMinPointerWidth. It is set in the host compilation (from
+   -fopenmp-targets) and in the device compilation (from -aux-triple), so
+   both sides compute the same value.
+ * Base SemaOpenMP's capture-by-copy size and alignment limit on that width.
+   Otherwise the host would pass a firstprivate double by value while the
+   device, whose uintptr is 32 bits, expects a reference.
+
+Homogeneous configurations are unaffected because the LangOption stays 0.
+---
+ clang/include/clang/Basic/LangOptions.def     |  1 +
+ clang/lib/Frontend/CompilerInvocation.cpp     | 52 ++++++++++++++-----
+ clang/lib/Sema/SemaOpenMP.cpp                 | 15 ++++--
+ clang/test/OpenMP/riscv32_offload_targets.c   | 30 +++++++++++
+ .../OpenMP/riscv32_target_capture_codegen.c   | 16 ++++++
+ 5 files changed, 98 insertions(+), 16 deletions(-)
+ create mode 100644 clang/test/OpenMP/riscv32_offload_targets.c
+ create mode 100644 clang/test/OpenMP/riscv32_target_capture_codegen.c
+
+diff --git a/clang/include/clang/Basic/LangOptions.def b/clang/include/clang/Basic/LangOptions.def
+index 319fd18cd..8280d52d2 100644
+--- a/clang/include/clang/Basic/LangOptions.def
++++ b/clang/include/clang/Basic/LangOptions.def
+@@ -233,6 +233,7 @@ LANGOPT(OpenMPCUDANumSMs  , 32, 0, NotCompatible, "Number of SMs for CUDA device
+ LANGOPT(OpenMPCUDABlocksPerSM  , 32, 0, NotCompatible, "Number of blocks per SM for CUDA devices.")
+ LANGOPT(OpenMPCUDAReductionBufNum , 32, 1024, NotCompatible, "Number of the reduction records in the intermediate reduction buffer used for the teams reductions.")
+ LANGOPT(OpenMPTargetDebug , 32, 0, NotCompatible, "Enable debugging in the OpenMP offloading device RTL")
++LANGOPT(OpenMPOffloadMinPointerWidth, 32, 0, NotCompatible, "Pointer width, in bits, shared by the OpenMP host and all offload targets when they differ (mixed data model); 0 if they agree")
+ LANGOPT(OpenMPOptimisticCollapse  , 1, 0, NotCompatible, "Use at most 32 bits to represent the collapsed loop nest counter.")
+ LANGOPT(OpenMPThreadSubscription  , 1, 0, NotCompatible, "Assume work-shared loops do not have more iterations than participating threads.")
+ LANGOPT(OpenMPTeamSubscription  , 1, 0, NotCompatible, "Assume distributed loops do not have more iterations than participating teams.")
+diff --git a/clang/lib/Frontend/CompilerInvocation.cpp b/clang/lib/Frontend/CompilerInvocation.cpp
+index d2847739e..01806e402 100644
+--- a/clang/lib/Frontend/CompilerInvocation.cpp
++++ b/clang/lib/Frontend/CompilerInvocation.cpp
+@@ -4382,17 +4382,32 @@ bool CompilerInvocation::ParseLangArgs(LangOptions &Opts, ArgList &Args,
+   }
+ 
+   // Get the OpenMP target triples if any.
+-  if (Arg *A = Args.getLastArg(options::OPT_offload_targets_EQ)) {
+-    enum ArchPtrSize { Arch16Bit, Arch32Bit, Arch64Bit };
+-    auto getArchPtrSize = [](const llvm::Triple &T) {
+-      if (T.isArch16Bit())
+-        return Arch16Bit;
+-      if (T.isArch32Bit())
+-        return Arch32Bit;
+-      assert(T.isArch64Bit() && "Expected 64-bit architecture");
+-      return Arch64Bit;
+-    };
++  enum ArchPtrSize { Arch16Bit = 16, Arch32Bit = 32, Arch64Bit = 64 };
++  auto getArchPtrSize = [](const llvm::Triple &T) {
++    if (T.isArch16Bit())
++      return Arch16Bit;
++    if (T.isArch32Bit())
++      return Arch32Bit;
++    assert(T.isArch64Bit() && "Expected 64-bit architecture");
++    return Arch64Bit;
++  };
++  // A host and a device with different pointer widths are supported only for
++  // a 32-bit RISC-V device offloaded from a 64-bit host (mixed data model):
++  // the two sides then agree on the argument-passing rules below and the
++  // runtime narrows device addresses.
++  auto isMixedDataModelPair = [](const llvm::Triple &Host,
++                                 const llvm::Triple &Device) {
++    return Device.isRISCV32() && Host.isArch64Bit();
++  };
++  auto noteMixedDataModel = [&](const llvm::Triple &Device) {
++    unsigned W = getArchPtrSize(Device);
++    Opts.OpenMPOffloadMinPointerWidth =
++        Opts.OpenMPOffloadMinPointerWidth
++            ? std::min(Opts.OpenMPOffloadMinPointerWidth, W)
++            : W;
++  };
+ 
++  if (Arg *A = Args.getLastArg(options::OPT_offload_targets_EQ)) {
+     for (unsigned i = 0; i < A->getNumValues(); ++i) {
+       llvm::Triple TT(A->getValue(i));
+ 
+@@ -4404,16 +4419,27 @@ bool CompilerInvocation::ParseLangArgs(LangOptions &Opts, ArgList &Args,
+             TT.getArch() == llvm::Triple::nvptx ||
+             TT.getArch() == llvm::Triple::nvptx64 || TT.isAMDGCN() ||
+             TT.getArch() == llvm::Triple::x86 ||
+-            TT.getArch() == llvm::Triple::x86_64))
++            TT.getArch() == llvm::Triple::x86_64 || TT.isRISCV()))
+         Diags.Report(diag::err_drv_invalid_omp_target) << A->getValue(i);
+-      else if (getArchPtrSize(T) != getArchPtrSize(TT))
++      else if (getArchPtrSize(T) != getArchPtrSize(TT) &&
++               !isMixedDataModelPair(T, TT))
+         Diags.Report(diag::err_drv_incompatible_omp_arch)
+             << A->getValue(i) << T.str();
+-      else
++      else {
++        if (isMixedDataModelPair(T, TT))
++          noteMixedDataModel(TT);
+         Opts.OMPTargetTriples.push_back(TT);
++      }
+     }
+   }
+ 
++  // A device compilation sees its host through -aux-triple.
++  if (Opts.OpenMPIsTargetDevice) {
++    StringRef AuxTriple = Args.getLastArgValue(OPT_aux_triple);
++    if (!AuxTriple.empty() && isMixedDataModelPair(llvm::Triple(AuxTriple), T))
++      noteMixedDataModel(T);
++  }
++
+   // Set CUDA mode for OpenMP target NVPTX/AMDGCN if specified in options
+   Opts.OpenMPCUDAMode = Opts.OpenMPIsTargetDevice &&
+                         (T.isNVPTX() || T.isAMDGCN()) &&
+diff --git a/clang/lib/Sema/SemaOpenMP.cpp b/clang/lib/Sema/SemaOpenMP.cpp
+index 247a4a6ad..18b3c0eb7 100644
+--- a/clang/lib/Sema/SemaOpenMP.cpp
++++ b/clang/lib/Sema/SemaOpenMP.cpp
+@@ -2367,10 +2367,19 @@ bool SemaOpenMP::isOpenMPCapturedByRef(const ValueDecl *D, unsigned Level,
+   // and alignment, because the runtime library only deals with uintptr types.
+   // If it does not fit the uintptr size, we need to pass the data by reference
+   // instead.
+-  if (!IsByRef && (Ctx.getTypeSizeInChars(Ty) >
+-                       Ctx.getTypeSizeInChars(Ctx.getUIntPtrType()) ||
++  CharUnits UIntPtrSize = Ctx.getTypeSizeInChars(Ctx.getUIntPtrType());
++  CharUnits UIntPtrAlign = Ctx.getTypeAlignInChars(Ctx.getUIntPtrType());
++  // With a mixed data model (e.g. a 64-bit host offloading to a 32-bit RISC-V
++  // device) the host and the device must agree on which captures are passed
++  // by value, so use the narrowest uintptr of the two.
++  if (unsigned MinWidth = getLangOpts().OpenMPOffloadMinPointerWidth) {
++    CharUnits Min = Ctx.toCharUnitsFromBits(MinWidth);
++    UIntPtrSize = std::min(UIntPtrSize, Min);
++    UIntPtrAlign = std::min(UIntPtrAlign, Min);
++  }
++  if (!IsByRef && (Ctx.getTypeSizeInChars(Ty) > UIntPtrSize ||
+                    Ctx.getAlignOfGlobalVarInChars(Ty, dyn_cast<VarDecl>(D)) >
+-                       Ctx.getTypeAlignInChars(Ctx.getUIntPtrType()))) {
++                       UIntPtrAlign)) {
+     IsByRef = true;
+   }
+ 
+diff --git a/clang/test/OpenMP/riscv32_offload_targets.c b/clang/test/OpenMP/riscv32_offload_targets.c
+new file mode 100644
+index 000000000..d2799712f
+--- /dev/null
++++ b/clang/test/OpenMP/riscv32_offload_targets.c
+@@ -0,0 +1,30 @@
++// A 64-bit host may offload to a 32-bit RISC-V device (mixed data model).
++// RUN: %clang_cc1 -fopenmp -triple riscv64-unknown-linux-gnu \
++// RUN:   -fopenmp-targets=riscv32-unknown-elf -fsyntax-only -verify=ok %s
++// RUN: %clang_cc1 -fopenmp -triple x86_64-unknown-linux-gnu \
++// RUN:   -fopenmp-targets=riscv32-unknown-elf -fsyntax-only -verify=ok %s
++// RUN: %clang_cc1 -fopenmp -triple riscv32-unknown-elf \
++// RUN:   -aux-triple riscv64-unknown-linux-gnu -fopenmp-is-target-device \
++// RUN:   -fsyntax-only -verify=ok %s
++// RISC-V 64-bit CPU offloading is accepted as well.
++// RUN: %clang_cc1 -fopenmp -triple riscv64-unknown-linux-gnu \
++// RUN:   -fopenmp-targets=riscv64-unknown-linux-gnu -fsyntax-only -verify=ok %s
++
++// Other pointer-width mismatches are still rejected.
++// RUN: not %clang_cc1 -fopenmp -triple riscv32-unknown-linux-gnu \
++// RUN:   -fopenmp-targets=riscv64-unknown-linux-gnu -fsyntax-only %s 2>&1 \
++// RUN:   | FileCheck %s --check-prefix=NARROW-HOST
++// RUN: not %clang_cc1 -fopenmp -triple x86_64-unknown-linux-gnu \
++// RUN:   -fopenmp-targets=i386-pc-linux-gnu -fsyntax-only %s 2>&1 \
++// RUN:   | FileCheck %s --check-prefix=X86
++
++// ok-no-diagnostics
++// NARROW-HOST: error: OpenMP target architecture 'riscv64-unknown-linux-gnu' pointer size is incompatible with host 'riscv32-unknown-linux-gnu'
++// X86: error: OpenMP target architecture 'i386-pc-linux-gnu' pointer size is incompatible with host 'x86_64-unknown-linux-gnu'
++
++int main(void) {
++  int a = 0;
++#pragma omp target map(tofrom : a)
++  a += 1;
++  return a;
++}
+diff --git a/clang/test/OpenMP/riscv32_target_capture_codegen.c b/clang/test/OpenMP/riscv32_target_capture_codegen.c
+new file mode 100644
+index 000000000..f6b89e413
+--- /dev/null
++++ b/clang/test/OpenMP/riscv32_target_capture_codegen.c
+@@ -0,0 +1,16 @@
++// With a mixed data model, firstprivate scalars that do not fit the device's
++// 32-bit uintptr slots are captured by reference on both sides.
++
++// RUN: %clang_cc1 -fopenmp -triple riscv64-unknown-linux-gnu \
++// RUN:   -fopenmp-targets=riscv32-unknown-elf -emit-llvm %s -o - \
++// RUN:   | FileCheck %s --check-prefix=MIXED
++// RUN: %clang_cc1 -fopenmp -triple riscv64-unknown-linux-gnu \
++// RUN:   -fopenmp-targets=riscv64-unknown-linux-gnu -emit-llvm %s -o - \
++// RUN:   | FileCheck %s --check-prefix=HOMOGENEOUS
++
++// MIXED: define internal void @__omp_offloading_{{.*}}capture_l{{[0-9]+}}({{.*}}ptr {{[^,]*}}%d{{[,)]}}
++// HOMOGENEOUS: define internal void @__omp_offloading_{{.*}}capture_l{{[0-9]+}}({{.*}}i64 noundef %d{{[,)]}}
++void capture(double d, int i, double *out) {
++#pragma omp target firstprivate(d, i) map(from : out[0:1])
++  out[0] = d + i;
++}
+-- 
+2.43.0
+

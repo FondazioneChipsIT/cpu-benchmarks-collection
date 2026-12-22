@@ -1,0 +1,740 @@
+From 12c5be26c815bc1c313cd68486cd739ffca44419 Mon Sep 17 00:00:00 2001
+From: RV32 Offload <dev@example.com>
+Date: Tue, 15 Dec 2026 19:06:52 +0100
+Subject: [PATCH 02/15] [RISCV] Add a legalizer for 64-bit host pointers on
+ RV32
+
+An RV32 core reaches 64-bit host memory through a platform address-extension
+mechanism, not through ordinary loads and stores. Add an IR pass that runs
+first in addIRPasses at every optimization level and, when the data layout
+describes 64-bit host pointers in addrspace(1) (previous patch), rewrites
+every use of them:
+
+ * turns constant addrspacecasts and getelementptrs on addrspace(1) into
+   instructions;
+ * expands memcpy/memmove/memset that touch host memory into loops;
+ * lowers getelementptr on host pointers to integer arithmetic on the low
+   word. The 32-bit index width says only the low 32 bits change;
+   instruction selection would otherwise sign-extend the offset and do a
+   64-bit add with carry. Indexing a host pointer is now a single 32-bit
+   add;
+ * replaces host loads and stores with calls to the host memory access
+   API (rv32_host_load_uintN / rv32_host_store_uintN, N = 8/16/32/64),
+   handling pointer, integer, FP and small vector values by bit-casting;
+ * lowers host <-> device addrspacecasts to an explicit zext/trunc;
+ * reports atomics on host memory, globals in host memory and unsupported
+   types as errors and drops the offending instruction, so instruction
+   selection never sees a 64-bit address on RV32.
+
+The device runtime implements the access API. The pass is a FunctionPass;
+it does nothing on RV64, without the host address space, or in functions
+that do not use it. Its address space can be changed with
+-riscv-host-addrspace.
+---
+ llvm/lib/Target/RISCV/CMakeLists.txt          |   1 +
+ llvm/lib/Target/RISCV/RISCV.h                 |   3 +
+ .../RISCV/RISCVHostPointerLegalizer.cpp       | 403 ++++++++++++++++++
+ llvm/lib/Target/RISCV/RISCVTargetMachine.cpp  |   6 +
+ llvm/test/CodeGen/RISCV/O0-pipeline.ll        |   1 +
+ llvm/test/CodeGen/RISCV/O3-pipeline.ll        |   1 +
+ .../CodeGen/RISCV/host-ptr/gep-codegen.ll     |  14 +
+ .../RISCV/host-ptr/legalizer-errors.ll        |  17 +
+ llvm/test/CodeGen/RISCV/host-ptr/legalizer.ll | 109 +++++
+ .../test/CodeGen/RISCV/host-ptr/no-host-as.ll |  10 +
+ llvm/test/CodeGen/RISCV/host-ptr/rv64-noop.ll |   9 +
+ .../secondary/llvm/lib/Target/RISCV/BUILD.gn  |   1 +
+ 12 files changed, 575 insertions(+)
+ create mode 100644 llvm/lib/Target/RISCV/RISCVHostPointerLegalizer.cpp
+ create mode 100644 llvm/test/CodeGen/RISCV/host-ptr/gep-codegen.ll
+ create mode 100644 llvm/test/CodeGen/RISCV/host-ptr/legalizer-errors.ll
+ create mode 100644 llvm/test/CodeGen/RISCV/host-ptr/legalizer.ll
+ create mode 100644 llvm/test/CodeGen/RISCV/host-ptr/no-host-as.ll
+ create mode 100644 llvm/test/CodeGen/RISCV/host-ptr/rv64-noop.ll
+
+diff --git a/llvm/lib/Target/RISCV/CMakeLists.txt b/llvm/lib/Target/RISCV/CMakeLists.txt
+index b503ac3f2..ad13d2257 100644
+--- a/llvm/lib/Target/RISCV/CMakeLists.txt
++++ b/llvm/lib/Target/RISCV/CMakeLists.txt
+@@ -34,6 +34,7 @@ add_llvm_target(RISCVCodeGen
+   RISCVAsmPrinter.cpp
+   RISCVCallingConv.cpp
+   RISCVCodeGenPrepare.cpp
++  RISCVHostPointerLegalizer.cpp
+   RISCVConstantPoolValue.cpp
+   RISCVDeadRegisterDefinitions.cpp
+   RISCVExpandAtomicPseudoInsts.cpp
+diff --git a/llvm/lib/Target/RISCV/RISCV.h b/llvm/lib/Target/RISCV/RISCV.h
+index dd9195361..cf816c4db 100644
+--- a/llvm/lib/Target/RISCV/RISCV.h
++++ b/llvm/lib/Target/RISCV/RISCV.h
+@@ -38,6 +38,9 @@ public:
+ FunctionPass *createRISCVCodeGenPrepareLegacyPass();
+ void initializeRISCVCodeGenPrepareLegacyPassPass(PassRegistry &);
+ 
++FunctionPass *createRISCVHostPointerLegalizerPass();
++void initializeRISCVHostPointerLegalizerPass(PassRegistry &);
++
+ FunctionPass *createRISCVDeadRegisterDefinitionsPass();
+ void initializeRISCVDeadRegisterDefinitionsPass(PassRegistry &);
+ 
+diff --git a/llvm/lib/Target/RISCV/RISCVHostPointerLegalizer.cpp b/llvm/lib/Target/RISCV/RISCVHostPointerLegalizer.cpp
+new file mode 100644
+index 000000000..0b811f749
+--- /dev/null
++++ b/llvm/lib/Target/RISCV/RISCVHostPointerLegalizer.cpp
+@@ -0,0 +1,403 @@
++//===- RISCVHostPointerLegalizer.cpp - 64-bit host pointers on RV32 -------===//
++//
++// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
++// See https://llvm.org/LICENSE.txt for license information.
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++//
++//===----------------------------------------------------------------------===//
++//
++// Mixed data model support for RV32 accelerators offloaded from a 64-bit host.
++//
++// On an RV32 device offloaded from a 64-bit host, addrspace(1) holds 64-bit
++// pointers into the memory of the host (see the OffloadHostPointers flag of
++// Triple::computeDataLayout; in C they are written `__host`).
++// An RV32 core cannot issue a 64-bit address directly, so every access through
++// such a pointer is rewritten into a call to the host memory access API, which
++// the device runtime implements on top of the platform's address-extension
++// mechanism:
++//
++//   uintN_t rv32_host_load_uintN(uint64_t addr);           N = 8, 16, 32, 64
++//   void    rv32_host_store_uintN(uint64_t addr, uintN_t val);
++//
++// The pass:
++//   1. converts constant expressions that cast to/from the host address
++//      space into instructions;
++//   2. expands memcpy/memmove/memset with a host-side operand into loops;
++//   3. replaces host-AS loads and stores with calls to the API above;
++//   4. replaces host <-> native addrspacecasts by explicit integer zero
++//      extension/truncation;
++//   5. lowers pointer arithmetic (getelementptr) on host pointers to integer
++//      arithmetic on the low word, as the 32-bit index width of address
++//      space 1 prescribes: the high 32 bits of a host pointer never change.
++//      Instruction selection would otherwise sign-extend the offset and do a
++//      full 64-bit add with carry.
++// Atomic operations on host memory cannot be emulated this way and are
++// reported as errors. Without the host address space in the data layout, and
++// on RV64, the pass does nothing.
++//
++//===----------------------------------------------------------------------===//
++
++#include "RISCV.h"
++#include "llvm/ADT/SmallPtrSet.h"
++#include "llvm/ADT/SmallVector.h"
++#include "llvm/Analysis/TargetTransformInfo.h"
++#include "llvm/Analysis/Utils/Local.h"
++#include "llvm/IR/Constants.h"
++#include "llvm/IR/DataLayout.h"
++#include "llvm/IR/DiagnosticInfo.h"
++#include "llvm/IR/IRBuilder.h"
++#include "llvm/IR/InstIterator.h"
++#include "llvm/IR/Instructions.h"
++#include "llvm/IR/IntrinsicInst.h"
++#include "llvm/IR/Module.h"
++#include "llvm/IR/ReplaceConstant.h"
++#include "llvm/InitializePasses.h"
++#include "llvm/Pass.h"
++#include "llvm/Support/CommandLine.h"
++#include "llvm/Transforms/Utils/LowerMemIntrinsics.h"
++
++using namespace llvm;
++
++#define DEBUG_TYPE "riscv-host-ptr-legalizer"
++#define PASS_NAME "RISC-V host pointer legalizer"
++
++static cl::opt<unsigned> HostAddrSpace(
++    "riscv-host-addrspace", cl::Hidden, cl::init(1),
++    cl::desc("Address space holding 64-bit host pointers on RV32"));
++
++static constexpr StringLiteral LoadPrefix = "rv32_host_load_uint";
++static constexpr StringLiteral StorePrefix = "rv32_host_store_uint";
++
++namespace {
++
++class RISCVHostPointerLegalizer : public FunctionPass {
++public:
++  static char ID;
++  RISCVHostPointerLegalizer() : FunctionPass(ID) {}
++
++  bool doInitialization(Module &M) override;
++  bool runOnFunction(Function &F) override;
++  StringRef getPassName() const override { return PASS_NAME; }
++  void getAnalysisUsage(AnalysisUsage &AU) const override {
++    AU.addRequired<TargetTransformInfoWrapperPass>();
++  }
++
++private:
++  unsigned HostAS = 1;
++  bool Enabled = false;
++  Module *Mod = nullptr;
++  const DataLayout *DL = nullptr;
++
++  bool isHostPtr(const Value *V) const {
++    auto *PT = dyn_cast<PointerType>(V->getType());
++    return PT && PT->getAddressSpace() == HostAS;
++  }
++  bool isHostCast(const Operator *Op) const;
++  void unsupported(Instruction &I, const Twine &Msg) const;
++
++  bool convertHostCastConstants(Function &F);
++  bool expandHostMemIntrinsics(Function &F);
++  bool legalizeInstructions(Function &F);
++
++  FunctionCallee getAccessFn(bool IsLoad, unsigned Bits);
++  Value *toAccessInt(IRBuilder<> &B, Value *V, unsigned Bits);
++  Value *fromAccessInt(IRBuilder<> &B, Value *V, Type *Ty);
++  std::optional<unsigned> getAccessBits(Type *Ty) const;
++};
++
++} // end anonymous namespace
++
++char RISCVHostPointerLegalizer::ID = 0;
++
++INITIALIZE_PASS_BEGIN(RISCVHostPointerLegalizer, DEBUG_TYPE, PASS_NAME, false,
++                      false)
++INITIALIZE_PASS_DEPENDENCY(TargetTransformInfoWrapperPass)
++INITIALIZE_PASS_END(RISCVHostPointerLegalizer, DEBUG_TYPE, PASS_NAME, false,
++                    false)
++
++FunctionPass *llvm::createRISCVHostPointerLegalizerPass() {
++  return new RISCVHostPointerLegalizer();
++}
++
++bool RISCVHostPointerLegalizer::isHostCast(const Operator *Op) const {
++  if (!Op || Op->getOpcode() != Instruction::AddrSpaceCast)
++    return false;
++  unsigned SrcAS = Op->getOperand(0)->getType()->getPointerAddressSpace();
++  unsigned DstAS = Op->getType()->getPointerAddressSpace();
++  return SrcAS != DstAS && (SrcAS == HostAS || DstAS == HostAS);
++}
++
++/// Reports \p I as unsupported and removes it, so that no host-AS access
++/// reaches instruction selection (which cannot legalize 64-bit pointers on
++/// RV32).
++void RISCVHostPointerLegalizer::unsupported(Instruction &I,
++                                            const Twine &Msg) const {
++  I.getContext().diagnose(DiagnosticInfoUnsupported(
++      *I.getFunction(), "host pointer: " + Msg, I.getDebugLoc()));
++  if (!I.getType()->isVoidTy())
++    I.replaceAllUsesWith(PoisonValue::get(I.getType()));
++  I.eraseFromParent();
++}
++
++/// Returns the access width for a value of type \p Ty, or std::nullopt when
++/// the host memory access API cannot move it in one call.
++std::optional<unsigned>
++RISCVHostPointerLegalizer::getAccessBits(Type *Ty) const {
++  if (!Ty->isSingleValueType() || Ty->isScalableTy())
++    return std::nullopt;
++  uint64_t Bits = DL->getTypeStoreSizeInBits(Ty).getFixedValue();
++  switch (Bits) {
++  case 8:
++  case 16:
++  case 32:
++  case 64:
++    return Bits;
++  default:
++    return std::nullopt;
++  }
++}
++
++FunctionCallee RISCVHostPointerLegalizer::getAccessFn(bool IsLoad,
++                                                      unsigned Bits) {
++  LLVMContext &Ctx = Mod->getContext();
++  Type *AddrTy = Type::getInt64Ty(Ctx);
++  Type *ValTy = Type::getIntNTy(Ctx, Bits);
++  std::string Name = ((IsLoad ? LoadPrefix : StorePrefix) + Twine(Bits)).str();
++  FunctionType *FTy =
++      IsLoad ? FunctionType::get(ValTy, {AddrTy}, false)
++             : FunctionType::get(Type::getVoidTy(Ctx), {AddrTy, ValTy}, false);
++
++  // Sub-word values are zero-extended to XLEN by the RISC-V psABI; the C
++  // implementation of the API relies on it.
++  AttributeList Attrs;
++  if (Bits < 32) {
++    if (IsLoad)
++      Attrs = Attrs.addRetAttribute(Ctx, Attribute::ZExt);
++    else
++      Attrs = Attrs.addParamAttribute(Ctx, 1, Attribute::ZExt);
++  }
++  Attrs = Attrs.addFnAttribute(Ctx, Attribute::NoUnwind);
++  return Mod->getOrInsertFunction(Name, FTy, Attrs);
++}
++
++/// Bit-cast \p V to an integer of \p Bits bits, as passed to rv32_host_store_*.
++Value *RISCVHostPointerLegalizer::toAccessInt(IRBuilder<> &B, Value *V,
++                                              unsigned Bits) {
++  Type *IntTy = B.getIntNTy(Bits);
++  Type *Ty = V->getType();
++  if (Ty->isPointerTy())
++    return B.CreateZExtOrTrunc(B.CreatePtrToInt(V, DL->getIntPtrType(Ty)),
++                               IntTy);
++  if (Ty->isIntegerTy())
++    return B.CreateZExtOrTrunc(V, IntTy); // i1 is stored as one byte.
++  return B.CreateBitCast(V, IntTy);
++}
++
++/// Inverse of toAccessInt: turn the integer returned by rv32_host_load_* into a
++/// value of type \p Ty.
++Value *RISCVHostPointerLegalizer::fromAccessInt(IRBuilder<> &B, Value *V,
++                                                Type *Ty) {
++  if (Ty->isPointerTy())
++    return B.CreateIntToPtr(B.CreateZExtOrTrunc(V, DL->getIntPtrType(Ty)), Ty);
++  if (Ty->isIntegerTy())
++    return B.CreateTrunc(V, Ty); // No-op unless the type is i1.
++  return B.CreateBitCast(V, Ty);
++}
++
++/// Constant expressions such as `addrspacecast (ptr @g to ptr addrspace(1))`
++/// cannot be rewritten in place, so turn them (and their constant users)
++/// into instructions first.
++bool RISCVHostPointerLegalizer::convertHostCastConstants(Function &F) {
++  SmallVector<Constant *, 8> Casts;
++  SmallPtrSet<Constant *, 16> Visited;
++  SmallVector<Constant *, 16> Worklist;
++  for (Instruction &I : instructions(F))
++    for (Value *Op : I.operands())
++      if (auto *CE = dyn_cast<ConstantExpr>(Op))
++        Worklist.push_back(CE);
++
++  while (!Worklist.empty()) {
++    Constant *C = Worklist.pop_back_val();
++    if (!Visited.insert(C).second)
++      continue;
++    auto *CE = dyn_cast<ConstantExpr>(C);
++    if (!CE)
++      continue;
++    if (isHostCast(cast<Operator>(CE)) ||
++        (CE->getOpcode() == Instruction::GetElementPtr && isHostPtr(CE)))
++      Casts.push_back(CE);
++    for (Value *Op : CE->operands())
++      if (auto *OpC = dyn_cast<Constant>(Op))
++        Worklist.push_back(OpC);
++  }
++
++  if (Casts.empty())
++    return false;
++  return convertUsersOfConstantsToInstructions(Casts, &F,
++                                               /*RemoveDeadConstants=*/false,
++                                               /*IncludeSelf=*/true);
++}
++
++bool RISCVHostPointerLegalizer::expandHostMemIntrinsics(Function &F) {
++  SmallVector<MemIntrinsic *, 4> Worklist;
++  for (Instruction &I : instructions(F)) {
++    auto *MI = dyn_cast<MemIntrinsic>(&I);
++    if (!MI)
++      continue;
++    bool TouchesHost = isHostPtr(MI->getRawDest());
++    if (auto *MT = dyn_cast<MemTransferInst>(MI))
++      TouchesHost |= isHostPtr(MT->getRawSource());
++    if (TouchesHost)
++      Worklist.push_back(MI);
++  }
++  if (Worklist.empty())
++    return false;
++
++  const TargetTransformInfo &TTI =
++      getAnalysis<TargetTransformInfoWrapperPass>().getTTI(F);
++  for (MemIntrinsic *MI : Worklist) {
++    if (auto *MC = dyn_cast<MemCpyInst>(MI)) {
++      expandMemCpyAsLoop(MC, TTI);
++    } else if (auto *MM = dyn_cast<MemMoveInst>(MI)) {
++      if (!expandMemMoveAsLoop(MM, TTI)) {
++        unsupported(*MI, "cannot expand memmove between host and device "
++                         "memory");
++        continue; // Already erased.
++      }
++    } else if (auto *MS = dyn_cast<MemSetInst>(MI)) {
++      expandMemSetAsLoop(MS, TTI);
++    } else {
++      unsupported(*MI, "unsupported memory intrinsic on host memory");
++      continue; // Already erased.
++    }
++    MI->eraseFromParent();
++  }
++  return true;
++}
++
++bool RISCVHostPointerLegalizer::legalizeInstructions(Function &F) {
++  // The access API itself must not be rewritten (the device runtime implements
++  // it with inline assembly, but be defensive).
++  if (F.getName().starts_with(LoadPrefix) ||
++      F.getName().starts_with(StorePrefix))
++    return false;
++
++  SmallVector<Instruction *, 16> Worklist;
++  SmallVector<GetElementPtrInst *, 16> GEPs;
++  for (Instruction &I : instructions(F)) {
++    if (auto *LI = dyn_cast<LoadInst>(&I)) {
++      if (isHostPtr(LI->getPointerOperand()))
++        Worklist.push_back(&I);
++    } else if (auto *SI = dyn_cast<StoreInst>(&I)) {
++      if (isHostPtr(SI->getPointerOperand()))
++        Worklist.push_back(&I);
++    } else if (auto *RMW = dyn_cast<AtomicRMWInst>(&I)) {
++      if (isHostPtr(RMW->getPointerOperand()))
++        Worklist.push_back(&I);
++    } else if (auto *CX = dyn_cast<AtomicCmpXchgInst>(&I)) {
++      if (isHostPtr(CX->getPointerOperand()))
++        Worklist.push_back(&I);
++    } else if (auto *GEP = dyn_cast<GetElementPtrInst>(&I)) {
++      if (isHostPtr(GEP))
++        GEPs.push_back(GEP);
++    } else if (isHostCast(cast<Operator>(&I))) {
++      Worklist.push_back(&I);
++    }
++  }
++
++  // Pointer arithmetic first: the loads and stores below then see plain
++  // 64-bit addresses.
++  unsigned IdxBits = DL->getIndexSizeInBits(HostAS);
++  for (GetElementPtrInst *GEP : GEPs) {
++    if (IdxBits >= 64)
++      break; // Full-width index: instruction selection handles it.
++    IRBuilder<> B(GEP);
++    Type *IdxTy = B.getIntNTy(IdxBits);
++    Value *Off = B.CreateSExtOrTrunc(
++        emitGEPOffset(&B, *DL, GEP, /*NoAssumptions=*/true), IdxTy);
++    Value *Base = B.CreatePtrToInt(GEP->getPointerOperand(), B.getInt64Ty());
++    Value *Lo = B.CreateAdd(B.CreateTrunc(Base, IdxTy), Off);
++    Value *Hi = B.CreateAnd(Base, ~maskTrailingOnes<uint64_t>(IdxBits));
++    Value *Addr = B.CreateOr(Hi, B.CreateZExt(Lo, B.getInt64Ty()));
++    Value *P = B.CreateIntToPtr(Addr, GEP->getType());
++    P->takeName(GEP);
++    GEP->replaceAllUsesWith(P);
++    GEP->eraseFromParent();
++  }
++
++  for (Instruction *I : Worklist) {
++    IRBuilder<> B(I);
++    if (auto *LI = dyn_cast<LoadInst>(I)) {
++      if (LI->isAtomic()) {
++        unsupported(*I, "atomic load from host memory is not supported");
++        continue;
++      }
++      std::optional<unsigned> Bits = getAccessBits(LI->getType());
++      if (!Bits) {
++        unsupported(*I, "unsupported type for a load from host memory");
++        continue;
++      }
++      Value *Addr = B.CreatePtrToInt(LI->getPointerOperand(), B.getInt64Ty());
++      CallInst *CI = B.CreateCall(getAccessFn(/*IsLoad=*/true, *Bits), {Addr});
++      CI->setDebugLoc(LI->getDebugLoc());
++      Value *V = fromAccessInt(B, CI, LI->getType());
++      V->takeName(LI);
++      LI->replaceAllUsesWith(V);
++      LI->eraseFromParent();
++    } else if (auto *SI = dyn_cast<StoreInst>(I)) {
++      if (SI->isAtomic()) {
++        unsupported(*I, "atomic store to host memory is not supported");
++        continue;
++      }
++      Value *Val = SI->getValueOperand();
++      std::optional<unsigned> Bits = getAccessBits(Val->getType());
++      if (!Bits) {
++        unsupported(*I, "unsupported type for a store to host memory");
++        continue;
++      }
++      Value *Addr = B.CreatePtrToInt(SI->getPointerOperand(), B.getInt64Ty());
++      CallInst *CI = B.CreateCall(getAccessFn(/*IsLoad=*/false, *Bits),
++                                  {Addr, toAccessInt(B, Val, *Bits)});
++      CI->setDebugLoc(SI->getDebugLoc());
++      SI->eraseFromParent();
++    } else if (isa<AtomicRMWInst, AtomicCmpXchgInst>(I)) {
++      unsupported(*I, "atomic operations on host memory are not supported");
++    } else {
++      // Host <-> native address space cast: native addresses are the low
++      // 32 bits of the host physical view, i.e. a plain zext/trunc.
++      Value *Src = I->getOperand(0);
++      Value *Int = B.CreatePtrToInt(Src, DL->getIntPtrType(Src->getType()));
++      Int = B.CreateZExtOrTrunc(Int, DL->getIntPtrType(I->getType()));
++      Value *V = B.CreateIntToPtr(Int, I->getType());
++      V->takeName(I);
++      I->replaceAllUsesWith(V);
++      I->eraseFromParent();
++    }
++  }
++  return !Worklist.empty() || (!GEPs.empty() && IdxBits < 64);
++}
++
++bool RISCVHostPointerLegalizer::doInitialization(Module &M) {
++  Mod = &M;
++  DL = &M.getDataLayout();
++  HostAS = HostAddrSpace;
++  // Only RV32 has a host address space wider than its native pointers.
++  Enabled =
++      M.getTargetTriple().isRISCV32() && DL->getPointerSizeInBits(HostAS) == 64;
++  if (!Enabled)
++    return false;
++  for (GlobalVariable &GV : M.globals())
++    if (GV.getAddressSpace() == HostAS)
++      M.getContext().emitError("host pointer: global '" + GV.getName() +
++                               "' cannot be allocated in host memory");
++  return false;
++}
++
++bool RISCVHostPointerLegalizer::runOnFunction(Function &F) {
++  if (!Enabled || F.isDeclaration())
++    return false;
++  bool Changed = convertHostCastConstants(F);
++  Changed |= expandHostMemIntrinsics(F);
++  Changed |= legalizeInstructions(F);
++  return Changed;
++}
+diff --git a/llvm/lib/Target/RISCV/RISCVTargetMachine.cpp b/llvm/lib/Target/RISCV/RISCVTargetMachine.cpp
+index 69ce88d36..da64c8514 100644
+--- a/llvm/lib/Target/RISCV/RISCVTargetMachine.cpp
++++ b/llvm/lib/Target/RISCV/RISCVTargetMachine.cpp
+@@ -130,6 +130,7 @@ extern "C" LLVM_ABI LLVM_EXTERNAL_VISIBILITY void LLVMInitializeRISCVTarget() {
+   initializeRISCVMakeCompressibleOptPass(*PR);
+   initializeRISCVGatherScatterLoweringPass(*PR);
+   initializeRISCVCodeGenPrepareLegacyPassPass(*PR);
++  initializeRISCVHostPointerLegalizerPass(*PR);
+   initializeRISCVPostRAExpandPseudoPass(*PR);
+   initializeRISCVMergeBaseOffsetOptPass(*PR);
+   initializeRISCVOptWInstrsPass(*PR);
+@@ -487,6 +488,11 @@ bool RISCVPassConfig::addRegAssignAndRewriteOptimized() {
+ }
+ 
+ void RISCVPassConfig::addIRPasses() {
++  // Mixed data model: rewrite accesses through 64-bit host pointers
++  // (addrspace(1) on RV32) before anything else, at every optimization
++  // level. A no-op on RV64 and for code without host pointers.
++  addPass(createRISCVHostPointerLegalizerPass());
++
+   addPass(createAtomicExpandLegacyPass());
+   addPass(createRISCVZacasABIFixPass());
+ 
+diff --git a/llvm/test/CodeGen/RISCV/O0-pipeline.ll b/llvm/test/CodeGen/RISCV/O0-pipeline.ll
+index 847a8bd96..a7e97ee86 100644
+--- a/llvm/test/CodeGen/RISCV/O0-pipeline.ll
++++ b/llvm/test/CodeGen/RISCV/O0-pipeline.ll
+@@ -22,6 +22,7 @@
+ ; CHECK-NEXT:     Pre-ISel Intrinsic Lowering
+ ; CHECK-NEXT:     FunctionPass Manager
+ ; CHECK-NEXT:       Expand IR instructions
++; CHECK-NEXT:       RISC-V host pointer legalizer
+ ; CHECK-NEXT:       Expand Atomic instructions
+ ; CHECK-NEXT:       RISC-V Zacas ABI fix 
+ ; CHECK-NEXT:       Module Verifier
+diff --git a/llvm/test/CodeGen/RISCV/O3-pipeline.ll b/llvm/test/CodeGen/RISCV/O3-pipeline.ll
+index dd711b011..1163d259f 100644
+--- a/llvm/test/CodeGen/RISCV/O3-pipeline.ll
++++ b/llvm/test/CodeGen/RISCV/O3-pipeline.ll
+@@ -31,6 +31,7 @@
+ ; CHECK-NEXT:     Pre-ISel Intrinsic Lowering
+ ; CHECK-NEXT:     FunctionPass Manager
+ ; CHECK-NEXT:       Expand IR instructions
++; CHECK-NEXT:       RISC-V host pointer legalizer
+ ; CHECK-NEXT:       Expand Atomic instructions
+ ; CHECK-NEXT:       RISC-V Zacas ABI fix 
+ ; CHECK-NEXT:       Dominator Tree Construction
+diff --git a/llvm/test/CodeGen/RISCV/host-ptr/gep-codegen.ll b/llvm/test/CodeGen/RISCV/host-ptr/gep-codegen.ll
+new file mode 100644
+index 000000000..b8d7cae6c
+--- /dev/null
++++ b/llvm/test/CodeGen/RISCV/host-ptr/gep-codegen.ll
+@@ -0,0 +1,14 @@
++; RUN: llc -mtriple=riscv32-unknown-elf -riscv-host-pointers -O2 < %s | FileCheck %s
++
++; With the 32-bit index width (p1:64:64:64:32) an offset changes only the low
++; 32 bits of a host pointer: one 32-bit add, the high word (a1) is passed
++; through untouched.
++; CHECK-LABEL: elem_addr:
++; CHECK:         slli a2, a2, 2
++; CHECK-NEXT:    add a0, a0, a2
++; CHECK-NEXT:    ret
++define i64 @elem_addr(ptr addrspace(1) %p, i32 %i) {
++  %q = getelementptr i32, ptr addrspace(1) %p, i32 %i
++  %a = ptrtoint ptr addrspace(1) %q to i64
++  ret i64 %a
++}
+diff --git a/llvm/test/CodeGen/RISCV/host-ptr/legalizer-errors.ll b/llvm/test/CodeGen/RISCV/host-ptr/legalizer-errors.ll
+new file mode 100644
+index 000000000..00a3e51ae
+--- /dev/null
++++ b/llvm/test/CodeGen/RISCV/host-ptr/legalizer-errors.ll
+@@ -0,0 +1,17 @@
++; RUN: not llc -mtriple=riscv32-unknown-elf -riscv-host-pointers -o /dev/null < %s 2>&1 | FileCheck %s
++
++; CHECK-DAG: error: {{.*}}host pointer: atomic operations on host memory are not supported
++define i32 @rmw(ptr addrspace(1) %p) {
++  %v = atomicrmw add ptr addrspace(1) %p, i32 1 seq_cst
++  ret i32 %v
++}
++
++; CHECK-DAG: error: {{.*}}host pointer: unsupported type for a load from host memory
++define void @aggregate(ptr addrspace(1) %p, ptr %q) {
++  %v = load [3 x i32], ptr addrspace(1) %p, align 4
++  store [3 x i32] %v, ptr %q, align 4
++  ret void
++}
++
++; CHECK-DAG: error: {{.*}}host pointer: global 'g' cannot be allocated in host memory
++@g = addrspace(1) global i32 0
+diff --git a/llvm/test/CodeGen/RISCV/host-ptr/legalizer.ll b/llvm/test/CodeGen/RISCV/host-ptr/legalizer.ll
+new file mode 100644
+index 000000000..0f2ec2056
+--- /dev/null
++++ b/llvm/test/CodeGen/RISCV/host-ptr/legalizer.ll
+@@ -0,0 +1,109 @@
++; RUN: llc -mtriple=riscv32-unknown-elf -riscv-host-pointers -stop-after=riscv-host-ptr-legalizer \
++; RUN:   < %s | FileCheck %s
++; RUN: llc -mtriple=riscv32-unknown-elf -riscv-host-pointers -o /dev/null < %s
++
++; Accesses through 64-bit host pointers (addrspace(1)) are rewritten into
++; calls to the host memory access API.
++
++; CHECK-LABEL: define i32 @load_i32(
++; CHECK:         %[[A:.*]] = ptrtoint ptr addrspace(1) %p to i64
++; CHECK-NEXT:    %v = call i32 @rv32_host_load_uint32(i64 %[[A]])
++; CHECK-NEXT:    ret i32 %v
++define i32 @load_i32(ptr addrspace(1) %p) {
++  %v = load i32, ptr addrspace(1) %p, align 4
++  ret i32 %v
++}
++
++; CHECK-LABEL: define double @load_double(
++; CHECK:         %[[V:.*]] = call i64 @rv32_host_load_uint64(i64
++; CHECK-NEXT:    %v = bitcast i64 %[[V]] to double
++define double @load_double(ptr addrspace(1) %p) {
++  %v = load double, ptr addrspace(1) %p, align 8
++  ret double %v
++}
++
++; A host pointer stored in host memory is a 64-bit value.
++; CHECK-LABEL: define ptr addrspace(1) @load_host_ptr(
++; CHECK:         %[[V:.*]] = call i64 @rv32_host_load_uint64(i64
++; CHECK-NEXT:    %v = inttoptr i64 %[[V]] to ptr addrspace(1)
++define ptr addrspace(1) @load_host_ptr(ptr addrspace(1) %p) {
++  %v = load ptr addrspace(1), ptr addrspace(1) %p, align 8
++  ret ptr addrspace(1) %v
++}
++
++; CHECK-LABEL: define void @store_i8(
++; CHECK:         call void @rv32_host_store_uint8(i64 %{{.*}}, i8 %v)
++define void @store_i8(ptr addrspace(1) %p, i8 %v) {
++  store i8 %v, ptr addrspace(1) %p, align 1
++  ret void
++}
++
++; CHECK-LABEL: define void @store_float(
++; CHECK:         %[[B:.*]] = bitcast float %v to i32
++; CHECK-NEXT:    call void @rv32_host_store_uint32(i64 %{{.*}}, i32 %[[B]])
++define void @store_float(ptr addrspace(1) %p, float %v) {
++  store float %v, ptr addrspace(1) %p, align 4
++  ret void
++}
++
++; Device accesses are untouched.
++; CHECK-LABEL: define i32 @load_device(
++; CHECK-NEXT:    %v = load i32, ptr %p, align 4
++define i32 @load_device(ptr %p) {
++  %v = load i32, ptr %p, align 4
++  ret i32 %v
++}
++
++; Casts between device and host pointers are explicit zero-extensions and
++; truncations.
++; CHECK-LABEL: define ptr addrspace(1) @to_host(
++; CHECK:         %[[I:.*]] = ptrtoint ptr %p to i32
++; CHECK-NEXT:    %[[Z:.*]] = zext i32 %[[I]] to i64
++; CHECK-NEXT:    %c = inttoptr i64 %[[Z]] to ptr addrspace(1)
++define ptr addrspace(1) @to_host(ptr %p) {
++  %c = addrspacecast ptr %p to ptr addrspace(1)
++  ret ptr addrspace(1) %c
++}
++
++; CHECK-LABEL: define ptr @to_device(
++; CHECK:         %[[I:.*]] = ptrtoint ptr addrspace(1) %p to i64
++; CHECK-NEXT:    %[[T:.*]] = trunc i64 %[[I]] to i32
++; CHECK-NEXT:    %c = inttoptr i32 %[[T]] to ptr
++define ptr @to_device(ptr addrspace(1) %p) {
++  %c = addrspacecast ptr addrspace(1) %p to ptr
++  ret ptr %c
++}
++
++; Copies between host and device memory are expanded into loops whose host
++; accesses use the API.
++; CHECK-LABEL: define void @copy_in(
++; CHECK-NOT:     call void @llvm.memcpy
++; CHECK:         call i{{[0-9]+}} @rv32_host_load_uint{{[0-9]+}}(i64
++define void @copy_in(ptr %dst, ptr addrspace(1) %src, i32 %n) {
++  call void @llvm.memcpy.p0.p1.i32(ptr %dst, ptr addrspace(1) %src, i32 %n, i1 false)
++  ret void
++}
++
++; Pointer arithmetic on host pointers uses the 32-bit index width: the offset
++; is added to the low word only, and the whole 64-bit address reaches the
++; access API.
++; CHECK-LABEL: define i32 @load_indexed(
++; CHECK:         %[[BASE:.*]] = ptrtoint ptr addrspace(1) %p to i64
++; CHECK-NEXT:    %[[LO:.*]] = trunc i64 %[[BASE]] to i32
++; CHECK-NEXT:    %[[NLO:.*]] = add i32 %[[LO]], %{{.*}}
++; CHECK-NEXT:    %[[HI:.*]] = and i64 %[[BASE]], -4294967296
++; CHECK-NEXT:    %[[Z:.*]] = zext i32 %[[NLO]] to i64
++; CHECK-NEXT:    %[[A:.*]] = or i64 %[[HI]], %[[Z]]
++; CHECK-NEXT:    %q = inttoptr i64 %[[A]] to ptr addrspace(1)
++; CHECK-NEXT:    %[[A2:.*]] = ptrtoint ptr addrspace(1) %q to i64
++; CHECK-NEXT:    %v = call i32 @rv32_host_load_uint32(i64 %[[A2]])
++define i32 @load_indexed(ptr addrspace(1) %p, i32 %i) {
++  %q = getelementptr inbounds i32, ptr addrspace(1) %p, i32 %i
++  %v = load i32, ptr addrspace(1) %q, align 4
++  ret i32 %v
++}
++
++; CHECK: declare i32 @rv32_host_load_uint32(i64) #[[ATTR:[0-9]+]]
++; CHECK: declare void @rv32_host_store_uint8(i64, i8 zeroext)
++
++declare void @llvm.memcpy.p0.p1.i32(ptr, ptr addrspace(1), i32, i1)
+diff --git a/llvm/test/CodeGen/RISCV/host-ptr/no-host-as.ll b/llvm/test/CodeGen/RISCV/host-ptr/no-host-as.ll
+new file mode 100644
+index 000000000..b313e3e11
+--- /dev/null
++++ b/llvm/test/CodeGen/RISCV/host-ptr/no-host-as.ll
+@@ -0,0 +1,10 @@
++; RUN: llc -mtriple=riscv32-unknown-elf -stop-after=riscv-host-ptr-legalizer < %s | FileCheck %s
++
++; Without -riscv-host-pointers addrspace(1) is an ordinary 32-bit address
++; space and the legalizer leaves it alone.
++; CHECK-LABEL: define i32 @load_i32(
++; CHECK-NEXT:    %v = load i32, ptr addrspace(1) %p, align 4
++define i32 @load_i32(ptr addrspace(1) %p) {
++  %v = load i32, ptr addrspace(1) %p, align 4
++  ret i32 %v
++}
+diff --git a/llvm/test/CodeGen/RISCV/host-ptr/rv64-noop.ll b/llvm/test/CodeGen/RISCV/host-ptr/rv64-noop.ll
+new file mode 100644
+index 000000000..f65e0ba2c
+--- /dev/null
++++ b/llvm/test/CodeGen/RISCV/host-ptr/rv64-noop.ll
+@@ -0,0 +1,9 @@
++; RUN: llc -mtriple=riscv64-unknown-elf -stop-after=riscv-host-ptr-legalizer < %s | FileCheck %s
++
++; On RV64 addrspace(1) is an ordinary 64-bit address space: nothing changes.
++; CHECK-LABEL: define i32 @load_i32(
++; CHECK-NEXT:    %v = load i32, ptr addrspace(1) %p, align 4
++define i32 @load_i32(ptr addrspace(1) %p) {
++  %v = load i32, ptr addrspace(1) %p, align 4
++  ret i32 %v
++}
+diff --git a/llvm/utils/gn/secondary/llvm/lib/Target/RISCV/BUILD.gn b/llvm/utils/gn/secondary/llvm/lib/Target/RISCV/BUILD.gn
+index 4cca154f9..4d74e31a8 100644
+--- a/llvm/utils/gn/secondary/llvm/lib/Target/RISCV/BUILD.gn
++++ b/llvm/utils/gn/secondary/llvm/lib/Target/RISCV/BUILD.gn
+@@ -128,6 +128,7 @@ static_library("LLVMRISCVCodeGen") {
+     "RISCVAsmPrinter.cpp",
+     "RISCVCallingConv.cpp",
+     "RISCVCodeGenPrepare.cpp",
++    "RISCVHostPointerLegalizer.cpp",
+     "RISCVConstantPoolValue.cpp",
+     "RISCVDeadRegisterDefinitions.cpp",
+     "RISCVExpandAtomicPseudoInsts.cpp",
+-- 
+2.43.0
+

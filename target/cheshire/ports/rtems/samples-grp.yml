@@ -23,13 +23,11 @@ links:
 - role: build-dependency
   uid: capture
 - role: build-dependency
-  uid: cdtest
+  uid: samplesgrpcxxgcc
 - role: build-dependency
   uid: fileio
 - role: build-dependency
   uid: hello
-- role: build-dependency
-  uid: iostream
 - role: build-dependency
   uid: minimum
 - role: build-dependency

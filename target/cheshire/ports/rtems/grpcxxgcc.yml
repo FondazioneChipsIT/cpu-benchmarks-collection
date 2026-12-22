@@ -1,0 +1,22 @@
+SPDX-License-Identifier: CC-BY-SA-4.0 OR BSD-2-Clause
+build-type: group
+cflags: []
+copyrights:
+- Copyright (C) 2026 Chips-IT
+cppflags: []
+cxxflags: []
+description: |
+  librtemscxx (RTEMS C++ API) only with GCC: it needs the C++ standard library
+  (<system_error>, <stdexcept>), libstdc++ in the GCC toolchain; the LLVM
+  toolchain (toolchain/build-llvm-toolchain.sh) has no libc++.
+enabled-by:
+- gcc
+includes: []
+install: []
+ldflags: []
+links:
+- role: build-dependency
+  uid: librtemscxx
+type: build
+use-after: []
+use-before: []

@@ -1,4 +1,5 @@
 install/
+install-clang/
 cheshire.dtb
 cheshire-dtb.h
 cheshire_dtb.memh

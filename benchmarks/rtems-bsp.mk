@@ -7,9 +7,24 @@ NUM_CORES ?= 2
 
 BSP_DIR          ?= $(ROOT)/target/$(PLATFORM)/ports/rtems
 RTEMS_DIR        ?= $(ROOT)/benchmarks/deps/rtems
-RTEMS_TOOLS      ?= $(ROOT)/target/cheshire/ports/rtems/toolchain/compiler-strict
-PREFIX           ?= $(BSP_DIR)/install
 RTEMS_BSP        := riscv/rv64imafdc
+
+# Compiler: gcc (toolchain/compiler-strict, GCC 15.2) or clang (toolchain/llvm-23,
+# built by toolchain/build-llvm-toolchain.sh). Each one has its own waf build
+# directory and install prefix, so the two builds do not overwrite each other;
+# waf uses the build directory of the last configure.
+RTEMS_COMPILER   ?= gcc
+ifeq ($(RTEMS_COMPILER),clang)
+RTEMS_TOOLS      ?= $(ROOT)/target/cheshire/ports/rtems/toolchain/llvm-23
+RTEMS_OUT        ?= build-clang
+PREFIX           ?= $(BSP_DIR)/install-clang
+else ifeq ($(RTEMS_COMPILER),gcc)
+RTEMS_TOOLS      ?= $(ROOT)/target/cheshire/ports/rtems/toolchain/compiler-strict
+RTEMS_OUT        ?= build
+PREFIX           ?= $(BSP_DIR)/install
+else
+$(error RTEMS_COMPILER must be gcc or clang, not '$(RTEMS_COMPILER)')
+endif
 
 # MAGIA ELFs embedded in the Chips-IT samples (.incbin, RTEMS options
 # MAGIA_ELF_PATH and MAGIA_BIN_DIR, see test_elf_loader/optmagiaelfpath.yml):
@@ -32,7 +47,7 @@ OMP_SAMPLES      := offload axpy axpy_dma matvec gesummv gesummv_dma mathf host_
 # if it exists, else empty (same choice as optmagiaelfpath.yml)
 omp_elf           = $(firstword $(if $(filter test_omp_$(1),$(notdir $(MAGIA_ELF_ABS))),$(MAGIA_ELF_ABS)) \
                     $(if $(MAGIA_BIN_DIR_ABS),$(wildcard $(MAGIA_BIN_DIR_ABS)/test_omp_$(1))))
-SAMPLES_BUILD_DIR = $(RTEMS_DIR)/build/$(RTEMS_BSP)/testsuites/samples
+SAMPLES_BUILD_DIR = $(RTEMS_DIR)/$(RTEMS_OUT)/$(RTEMS_BSP)/testsuites/samples
 
 # UBSan on the Chips-IT code (test_omp_offload + magia_api, magia_elf_loader,
 # openmptargetmagia), RTEMS option UBSAN_FLAGS: make rtems UBSAN=1. The failed
@@ -100,6 +115,7 @@ endif
 .PHONY: gen-config-ini
 gen-config-ini:
 	@echo "[$(RTEMS_BSP)]" > $(CONFIG_INI)
+	@echo "COMPILER = $(RTEMS_COMPILER)" >> $(CONFIG_INI)
 	@echo "RTEMS_SMP = $(RTEMS_SMP_VAL)" >> $(CONFIG_INI)
 	@echo "BUILD_TESTS = False" >> $(CONFIG_INI)
 	@echo "BUILD_SAMPLES = True" >> $(CONFIG_INI)
@@ -108,6 +124,12 @@ gen-config-ini:
 	@echo "MAGIA_ELF_PATH = $(MAGIA_ELF_ABS)" >> $(CONFIG_INI)
 	@echo "MAGIA_BIN_DIR = $(MAGIA_BIN_DIR_ABS)" >> $(CONFIG_INI)
 	@echo "UBSAN_FLAGS = $(UBSAN_FLAGS_VAL)" >> $(CONFIG_INI)
+ifeq ($(RTEMS_COMPILER),clang)
+	@# Warning flags of optwarncc.yml without -Wold-style-declaration (GCC only).
+	@# WARNING_FLAGS keeps its default (-Werror included): the clang warnings
+	@# of the RTEMS sources are fixed by patches/0001-rtems-clang-23-warnings.patch
+	@echo "CC_WARNING_FLAGS = -Wmissing-prototypes -Wimplicit-function-declaration -Wstrict-prototypes -Wnested-externs" >> $(CONFIG_INI)
+endif
 	@echo "[CONFIG] Written $(CONFIG_INI) with RTEMS_SMP = $(RTEMS_SMP_VAL)"
 ifeq ($(DTS_BASENAME),astral)
 	@echo "RISCV_RAM_REGION_BEGIN = 0x10000000" >> $(CONFIG_INI)
@@ -124,6 +146,16 @@ endif
 # ============================================================
 .PHONY: patch
 patch: $(DTB_HEADER)
+	@# Patches to the RTEMS sources (ports/rtems/patches), for gcc and clang;
+	@# a patch already applied is skipped
+	@for p in $(sort $(wildcard $(BSP_DIR)/patches/*.patch)); do \
+		if git -C $(RTEMS_DIR) apply --reverse --check $$p 2>/dev/null; then \
+			echo "[BSP] $$(basename $$p): already applied"; \
+		else \
+			echo "[BSP] Applying $$(basename $$p)..."; \
+			git -C $(RTEMS_DIR) apply $$p || exit 1; \
+		fi; \
+	done
 	@echo "[BSP] Copying Cheshire BSP files into RTEMS..."
 	install -Dm644 $(DTS_SRC) \
 		$(RTEMS_DIR)/bsps/riscv/riscv/dts/$(notdir $(DTS_SRC))
@@ -141,6 +173,8 @@ patch: $(DTB_HEADER)
 		$(RTEMS_DIR)/spec/build/bsps/riscv/optrambegin.yml
 	install -Dm644 $(BSP_DIR)/bsprv64imafdc.yml \
 		$(RTEMS_DIR)/spec/build/bsps/riscv/riscv/bsprv64imafdc.yml
+	install -Dm644 $(BSP_DIR)/optclangcheshire.yml \
+		$(RTEMS_DIR)/spec/build/bsps/riscv/riscv/optclangcheshire.yml
 	#install -Dm644 $(BSP_DIR)/opthtif.yml \
 	#		$(RTEMS_DIR)/spec/build/bsps/riscv/riscv/opthtif.yml
 	install -Dm644 $(BSP_DIR)/start.S \
@@ -216,6 +250,8 @@ ifneq ($(wildcard $(BSP_DIR)/test_fetch_enable),)
 	@echo "[BSP] Installing cpukit group (RTEMS libraries + Chips-IT libraries)..."
 	install -Dm644 $(BSP_DIR)/cpukit-grp.yml \
 		$(RTEMS_DIR)/spec/build/cpukit/grp.yml
+	install -Dm644 $(BSP_DIR)/grpcxxgcc.yml \
+		$(RTEMS_DIR)/spec/build/cpukit/grpcxxgcc.yml
 	@echo "[BSP] Copying test_elf_loader sample into RTEMS..."
 	install -Dm644 $(BSP_DIR)/test_elf_loader/init.c \
 		$(RTEMS_DIR)/testsuites/samples/test_elf_loader/init.c
@@ -243,6 +279,8 @@ ifneq ($(wildcard $(BSP_DIR)/test_fetch_enable),)
 	@echo "[BSP] Installing samples group (RTEMS samples + Chips-IT samples)..."
 	install -Dm644 $(BSP_DIR)/samples-grp.yml \
 		$(RTEMS_DIR)/spec/build/testsuites/samples/grp.yml
+	install -Dm644 $(BSP_DIR)/samplesgrpcxxgcc.yml \
+		$(RTEMS_DIR)/spec/build/testsuites/samples/samplesgrpcxxgcc.yml
 endif
 
 # ============================================================
@@ -253,6 +291,7 @@ configure: gen-config-ini patch
 	cd $(RTEMS_DIR) && \
 	PATH=$(RTEMS_TOOLS)/bin:$$PATH \
 	./waf configure \
+		--out=$(RTEMS_OUT) \
 		--prefix=$(PREFIX) \
 		--rtems-bsps=$(RTEMS_BSP) \
 		--rtems-tools=$(RTEMS_TOOLS) 

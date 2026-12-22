@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Toolchain LLVM 23 per RTEMS 7 su riscv64 (BSP cheshire rv64imafdc):
-# clang + ld.lld + llvm-ar/llvm-ranlib, compiler-rt builtins e newlib compilati da clang.
+# LLVM 23 toolchain for RTEMS 7 on riscv64 (BSP cheshire rv64imafdc):
+# clang + ld.lld + llvm-ar/llvm-ranlib, compiler-rt builtins and newlib built by clang.
 #
-# Uso:  build-llvm-toolchain.sh [stadio...]      stadi: llvm compiler-rt newlib sysroot (default: tutti)
+# Usage: build-llvm-toolchain.sh [stage...]      stages: llvm compiler-rt newlib sysroot (default: all)
 #
-# Sorgente LLVM: il fork usato per i kernel MAGIA (LLVM_REPO, commit LLVM_BASE) con la serie
-# offload 0001-0006 (OFFLOAD_PATCHES; 0007-0011 escluse) e le patch per RTEMS (RTEMS_PATCHES).
-# Le patch prese da rtems-source-builder MR !308 stanno in $RTEMS_PATCHES/mr308, quelle nostre in
-# $RTEMS_PATCHES/chips: vedi $RTEMS_PATCHES/README.txt.
+# LLVM sources: the fork used for the MAGIA kernels (LLVM_REPO, commit LLVM_BASE) with the
+# offload series 0001-0006 (OFFLOAD_PATCHES; 0007-0011 left out) and the patches for RTEMS
+# (RTEMS_PATCHES). The patches taken from rtems-source-builder MR !308 are in
+# $RTEMS_PATCHES/mr308, ours in $RTEMS_PATCHES/chips: see $RTEMS_PATCHES/README.txt.
 #
-# Il lavoro avviene in WORK (clone locale, build); LLVM_REPO non viene modificato.
-# Installazione in PREFIX (default: toolchain/llvm-23 accanto a questo script).
-# 12 GB di RAM: JOBS=10 e un solo link alla volta.
+# The work is done in WORK (local clone, builds); LLVM_REPO is not modified.
+# Installed in PREFIX (default: toolchain/llvm-23 next to this script).
+# 12 GB of RAM: JOBS=10 and one link at a time.
 set -euo pipefail
 
 SCRIPT_DIR=$(dirname "$(readlink -f "$0")")
@@ -26,8 +26,8 @@ NEWLIB_TARBALL=${NEWLIB_TARBALL:-$SCRIPT_DIR/rsb-strict/source-builder/sources/n
 RSB_DEFAULTS=${RSB_DEFAULTS:-$SCRIPT_DIR/rsb-strict/source-builder/defaults.mc}
 
 TARGET=riscv64-unknown-rtems7
-# Stessa ABI delle librerie della toolchain GCC (multilib rv64imafdc/lp64d/medany, CFLAGS_FOR_TARGET
-# con -mstrict-align -g -O2)
+# Same ABI as the libraries of the GCC toolchain (multilib rv64imafdc/lp64d/medany,
+# CFLAGS_FOR_TARGET with -mstrict-align -g -O2)
 TARGET_FLAGS="-march=rv64imafdc_zicsr_zifencei -mabi=lp64d -mcmodel=medany -mstrict-align"
 LIB_CFLAGS="-O2 -g"
 
@@ -40,19 +40,19 @@ git_id() { git -c user.name="${GIT_AUTHOR_NAME:-rtems-llvm}" -c user.email="${GI
 # ---------------------------------------------------------------------------------------------
 stage_llvm() {
   if [ ! -d "$SRC/.git" ]; then
-    log "Clone locale di $LLVM_REPO in $SRC"
+    log "Local clone of $LLVM_REPO in $SRC"
     git clone --local --no-checkout "$LLVM_REPO" "$SRC"
     git -C "$SRC" checkout -q -b rtems-llvm23 "$LLVM_BASE"
-    log "Patch offload 0001-0006"
+    log "Offload patches 0001-0006"
     git_id -C "$SRC" am "$OFFLOAD_PATCHES"/000[1-6]-*.patch
-    log "Patch LLVM da MR !308"
+    log "LLVM patches from MR !308"
     git_id -C "$SRC" am "$RTEMS_PATCHES"/mr308/llvm/*.patch
     if compgen -G "$RTEMS_PATCHES/chips/llvm/*.patch" > /dev/null; then
-      log "Patch LLVM nostre"
+      log "Chips-IT LLVM patches"
       git_id -C "$SRC" am "$RTEMS_PATCHES"/chips/llvm/*.patch
     fi
   else
-    log "$SRC esiste: uso il branch $(git -C "$SRC" branch --show-current) così com'è"
+    log "$SRC exists: using branch $(git -C "$SRC" branch --show-current) as it is"
   fi
 
   log "Build clang + lld (Release, RISCV) in $WORK/build"
@@ -75,10 +75,10 @@ stage_llvm() {
 # ---------------------------------------------------------------------------------------------
 stage_compiler_rt() {
   local b=$WORK/build-compiler-rt
-  log "compiler-rt builtins per $TARGET in $b"
-  # Opzioni riprese da rtems-source-builder MR !308, rtems-llvm-head.cfg, stadio 2a
-  # (CMAKE_SYSTEM_NAME=RTEMS richiede la patch 0102 = MR 1003). Rispetto alla MR: una sola
-  # variante, builtin atomici inclusi (sostituiscono -latomic), crtbegin/crtend esclusi.
+  log "compiler-rt builtins for $TARGET in $b"
+  # Options taken from rtems-source-builder MR !308, rtems-llvm-head.cfg, stage 2a
+  # (CMAKE_SYSTEM_NAME=RTEMS needs patch 0102 = MR 1003). Unlike the MR: a single variant,
+  # atomic builtins included (they replace -latomic), no crtbegin/crtend.
   cmake -G Ninja -S "$SRC/runtimes" -B "$b" -Wno-dev \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$b/stage" \
     -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_SYSTEM_NAME=RTEMS \
@@ -115,19 +115,19 @@ stage_newlib() {
     git -C "$s" init -q
     git -C "$s" add -A
     git_id -C "$s" commit -q -m "newlib-cygwin a7c61498 ($(basename "$NEWLIB_TARBALL"))"
-    log "Patch newlib da MR !308"
+    log "newlib patches from MR !308"
     git_id -C "$s" am "$RTEMS_PATCHES"/mr308/newlib/*.patch
-    log "Patch newlib nostre"
+    log "Chips-IT newlib patches"
     git_id -C "$s" am "$RTEMS_PATCHES"/chips/newlib/*.patch
   fi
-  # Codifiche iconv come la toolchain GCC (RSB: with_iconv, _newlib_iconv_encodings)
+  # iconv encodings as in the GCC toolchain (RSB: with_iconv, _newlib_iconv_encodings)
   local enc
   enc=$(sed -n "/^_newlib_iconv_encodings/,/'''\$/p" "$RSB_DEFAULTS" | tr -d "\\\\\n '" | sed 's/.*none,none,//')
-  log "newlib con clang in $b"
+  log "newlib with clang in $b"
   mkdir -p "$b"
-  # Opzioni come la newlib della toolchain GCC (newlib.h con le stesse macro, tranne
-  # _HAVE_CC_INHIBIT_LOOP_TO_LIBCALL che è solo GCC). CC/AR/NM/RANLIB come nella MR !308,
-  # rtems-llvm-head.cfg, stadio 2b.
+  # Options as in the newlib of the GCC toolchain (newlib.h with the same macros, except
+  # _HAVE_CC_INHIBIT_LOOP_TO_LIBCALL, GCC only). CC/AR/NM/RANLIB as in MR !308,
+  # rtems-llvm-head.cfg, stage 2b.
   (cd "$b" && \
    CC="$CLANG --target=$TARGET $TARGET_FLAGS" CFLAGS="$LIB_CFLAGS" \
    AR="$PREFIX/bin/llvm-ar" NM="$PREFIX/bin/llvm-nm" RANLIB="$PREFIX/bin/llvm-ranlib" \
@@ -141,21 +141,61 @@ stage_newlib() {
 
 # ---------------------------------------------------------------------------------------------
 stage_sysroot() {
-  log "Sysroot $PREFIX/$TARGET e $TARGET.cfg"
+  log "Sysroot $PREFIX/$TARGET and $TARGET.cfg"
   mkdir -p "$PREFIX/$TARGET"
   cp -a "$WORK/build-newlib/stage/$TARGET/." "$PREFIX/$TARGET/"
-  # crt0.o di newlib per RTEMS contiene solo stub per i test di configure e RTEMS non lo linka.
-  # Se esiste, il driver BareMetal crede di avere una toolchain GCC accanto (bin/../<triple>/lib/
-  # crt0.o) e aggiunge -lgloss, che non esiste.
+  # The newlib crt0.o for RTEMS holds only stubs for the configure tests and RTEMS does not
+  # link it. If it exists, the BareMetal driver assumes a GCC toolchain next to it
+  # (bin/../<triple>/lib/crt0.o) and adds -lgloss, which does not exist.
   rm -f -- "$PREFIX/$TARGET/lib/crt0.o"
+  # <gcov.h> is a GCC header (lib/gcc/<triple>/<ver>/include) included by rtems/test-gcov.h
+  # in the rtemstest library. Only the declarations here: the functions are in libgcov, which
+  # exists only with GCC, and only coverage builds need them (-lgcov, optcoverage*.yml).
+  cat > "$PREFIX/$TARGET/include/gcov.h" <<'EOF'
+/* Declarations of the gcov interface of GCC used by RTEMS (rtems/test-gcov.h).
+   The functions are in the libgcov of GCC: with this toolchain they are only
+   declared, so code that calls them (coverage builds) does not link. */
+#ifndef GCOV_H_CLANG_RTEMS
+#define GCOV_H_CLANG_RTEMS
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+struct gcov_info;
+
+void __gcov_reset(void);
+void __gcov_dump(void);
+void __gcov_info_to_gcda(const struct gcov_info *info,
+                         void (*filename_fn)(const char *, void *),
+                         void (*dump_fn)(const void *, unsigned, void *),
+                         void *(*allocate_fn)(unsigned, void *), void *arg);
+void __gcov_filename_to_gcfn(const char *filename,
+                             void (*dump_fn)(const void *, unsigned, void *),
+                             void *arg);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
+EOF
   cat > "$PREFIX/bin/$TARGET.cfg" <<'EOF'
-# riscv64-unknown-rtems7: newlib e compiler-rt compilati da clang
+# riscv64-unknown-rtems7: newlib and compiler-rt built by clang
 # (target/cheshire/ports/rtems/toolchain/build-llvm-toolchain.sh)
 --sysroot=<CFGDIR>/../riscv64-unknown-rtems7
 -rtlib=compiler-rt
 --unwindlib=none
 -fuse-ld=lld
 EOF
+  # The default target is empty (LLVM_DEFAULT_TARGET_TRIPLE is empty: the x86 host target is
+  # not built) and waf checks the compiler with "clang -dM -E -" without --target. clang.cfg
+  # and clang++.cfg give the default; a --target on the command line wins.
+  local m
+  for m in clang clang++; do
+    printf '%s\n' "# Default target (LLVM_DEFAULT_TARGET_TRIPLE is empty: the host target is not built);" \
+      "# an explicit --target on the command line wins" "--target=$TARGET" > "$PREFIX/bin/$m.cfg"
+  done
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -166,7 +206,7 @@ for st in $STAGES; do
     compiler-rt) stage_compiler_rt ;;
     newlib) stage_newlib ;;
     sysroot) stage_sysroot ;;
-    *) echo "stadio sconosciuto: $st" >&2; exit 1 ;;
+    *) echo "unknown stage: $st" >&2; exit 1 ;;
   esac
 done
-log "Fatto: $PREFIX"
+log "Done: $PREFIX"

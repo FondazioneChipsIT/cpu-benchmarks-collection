@@ -1,0 +1,800 @@
+Subject: [PATCH] Fix the warnings of clang 23 in the RTEMS sources
+
+Chips-IT patch, applied by "make patch" (benchmarks/rtems-bsp.mk) for both
+RTEMS_COMPILER=gcc and RTEMS_COMPILER=clang. Built with clang 23
+(-Wall -Wextra) on riscv/rv64imafdc, RTEMS gives 55 distinct warnings,
+all in upstream code. This patch removes all of them; the classification
+of each warning is in rtems_clang_warnings.xlsx.
+
+Real bugs:
+- regulator.c: *status not set on success (status = ... instead of *status).
+- ofw.c: rtems_ofw_node_status() wrote into a const char buffer.
+- mmap.c, munmap.c: address wrap check done on pointers (overflow is UB,
+  the compiler folds it to false); now done on uintptr_t.
+- jffs2 list.h: list_entry() subtracted two pointers, one of them null.
+- t-test.c, test.h: T_check() passed a bool to va_start() (UB); ok is int.
+
+GNU extensions:
+- basedefs.h: RTEMS_NESTED_FLEXIBLE_ARRAY_BEGIN/END, empty with GCC, which
+  disable -Wgnu-variable-sized-type-not-at-end with clang; used around the
+  members ending with a flexible array member in confdefs/threads.h,
+  confdefs/scheduler.h, semdata.h, message.h and ata_internal.h.
+- main_mknod.c, userextiterate.c: the GCC-only warnings -Wclobbered and
+  -Wdangling-pointer= are ignored only with GCC.
+
+False positives:
+- linkersets.h, percpudata.c: RTEMS_LINKER_RWSET_ALIGNED(set, type,
+  alignment) instead of an alignment attribute passed inside the type,
+  which clang ignores in RTEMS_ALIGNOF() (same 64-byte alignment as before).
+- malloc.c, malloc_deferred.c: alignment 0 (no alignment) passed to an
+  alloc_align parameter; -Wnon-power-of-two-alignment ignored with clang.
+- posix_memalign.c: the NULL check of the nonnull memptr done on a copy.
+- posix_devctl.c: case (int) FIONBIO.
+- capture-cli.c, shell.c: constant strings printed with fputs();
+  rtl-obj.c, drvmgr_print.c, tftpDriver.c: strings (literals without '%'
+  in all the callers) passed as "%s".
+- rtl-shell.c, ofw.c, untar.c, default-configuration.c, paranoia.c:
+  parentheses, casts of values already checked non-negative, NULL instead
+  of '\0', no self-assignment.
+
+Dead code:
+- unused static functions removed (spi-sd-card.c, xilinx-axi-i2c.c,
+  capture.c, cpuusagetop.c) or kept only outside RTEMS (kern_tc.c);
+  availbuttons removed (mouse_parser.c), linux_console only on Linux
+  (main_edit.c).
+
+---
+diff --git a/bsps/include/libchip/ata_internal.h b/bsps/include/libchip/ata_internal.h
+index 045de38dc9..c7f06bab21 100644
+--- a/bsps/include/libchip/ata_internal.h
++++ b/bsps/include/libchip/ata_internal.h
+@@ -298,7 +298,9 @@ typedef struct ata_ide_ctrl_s {
+ 
+ /* Block device request with a single buffer provided */
+ typedef struct blkdev_request1 {
++    RTEMS_NESTED_FLEXIBLE_ARRAY_BEGIN
+     rtems_blkdev_request   req;
++    RTEMS_NESTED_FLEXIBLE_ARRAY_END
+     rtems_blkdev_sg_buffer sg[1];
+ } blkdev_request1;
+ 
+diff --git a/bsps/shared/dev/i2c/spi-sd-card.c b/bsps/shared/dev/i2c/spi-sd-card.c
+index 36a2721bb9..9cdc49da2e 100644
+--- a/bsps/shared/dev/i2c/spi-sd-card.c
++++ b/bsps/shared/dev/i2c/spi-sd-card.c
+@@ -60,12 +60,6 @@ static inline uint32_t sd_card_get_uint32( const uint8_t *s)
+ 	return ((uint32_t) s [0] << 24) | ((uint32_t) s [1] << 16) | ((uint32_t) s [2] << 8) | (uint32_t) s [3];
+ }
+ 
+-static inline void sd_card_put_uint16( uint16_t v, uint8_t *s)
+-{
+-	*s++ = (uint8_t) (v >> 8);
+-	*s   = (uint8_t) (v);
+-}
+-
+ static inline void sd_card_put_uint32( uint32_t v, uint8_t *s)
+ {
+ 	*s++ = (uint8_t) (v >> 24);
+diff --git a/bsps/shared/ofw/ofw.c b/bsps/shared/ofw/ofw.c
+index 5567df75f3..6ca0969473 100644
+--- a/bsps/shared/ofw/ofw.c
++++ b/bsps/shared/ofw/ofw.c
+@@ -228,7 +228,7 @@ ssize_t rtems_ofw_get_prop(
+     return -1;
+   }
+ 
+-  copy_len = MIN(len, bufsize);
++  copy_len = MIN((size_t) len, bufsize);
+   _Assert(copy_len <= bufsize);
+   memmove(buf, prop, copy_len);
+ 
+@@ -622,7 +622,7 @@ int rtems_ofw_get_reg(
+     return len;
+   }
+ 
+-  nregs = MIN(len, size) / sizeof(rtems_ofw_memory_area);
++  nregs = MIN((size_t) len, size) / sizeof(rtems_ofw_memory_area);
+ 
+   for (parent = rtems_ofw_parent(node); parent > 0;
+       parent = rtems_ofw_parent(parent)) {
+@@ -678,15 +678,15 @@ int rtems_ofw_get_interrupts(
+     return rv;
+   }
+ 
+-  return MIN(size, rv) / sizeof(rtems_vector_number);
++  return MIN(size, (size_t) rv) / sizeof(rtems_vector_number);
+ }
+ 
+ bool rtems_ofw_node_status( phandle_t node )
+ {
+   int len;
+-  const char buf[10];
++  char buf[10];
+ 
+-  len = rtems_ofw_get_prop(node, "status", (void *)&buf[0], sizeof(buf));
++  len = rtems_ofw_get_prop(node, "status", &buf[0], sizeof(buf));
+   if ((len == -1) ||
+       (strncmp(buf, "okay", MIN(5, len)) == 0) ||
+       (strncmp(buf, "ok", MIN(3, len)) == 0)) {
+diff --git a/cpukit/dev/i2c/xilinx-axi-i2c.c b/cpukit/dev/i2c/xilinx-axi-i2c.c
+index ee317ef373..ef26c471a4 100644
+--- a/cpukit/dev/i2c/xilinx-axi-i2c.c
++++ b/cpukit/dev/i2c/xilinx-axi-i2c.c
+@@ -325,13 +325,6 @@ static void xilinx_axi_i2c_disable_clear_irq(
+   xilinx_axi_i2c_clear_irq( bus, mask );
+ }
+ 
+-static inline void xilinx_axi_i2c_disable_all_irq(
+-  const xilinx_axi_i2c_bus *bus
+-)
+-{
+-  xilinx_axi_i2c_reg_write( bus, REG_GIE, 0 );
+-}
+-
+ static void xilinx_axi_i2c_enable_interrupts( const xilinx_axi_i2c_bus *bus )
+ {
+   xilinx_axi_i2c_reg_write( bus, REG_GIE, 1 << 31 );
+diff --git a/cpukit/include/rtems/confdefs/scheduler.h b/cpukit/include/rtems/confdefs/scheduler.h
+index 47d3ec3b8b..a627b6575a 100644
+--- a/cpukit/include/rtems/confdefs/scheduler.h
++++ b/cpukit/include/rtems/confdefs/scheduler.h
+@@ -231,7 +231,9 @@ Scheduler_CBS_Server
+    */
+   #pragma GCC diagnostic push
+   #pragma GCC diagnostic ignored "-Wpedantic"
++  RTEMS_NESTED_FLEXIBLE_ARRAY_BEGIN
+ CONFIGURE_SCHEDULER;
++  RTEMS_NESTED_FLEXIBLE_ARRAY_END
+   #pragma GCC diagnostic pop
+ #endif
+ 
+diff --git a/cpukit/include/rtems/confdefs/threads.h b/cpukit/include/rtems/confdefs/threads.h
+index 8f1a59f985..9ec989e403 100644
+--- a/cpukit/include/rtems/confdefs/threads.h
++++ b/cpukit/include/rtems/confdefs/threads.h
+@@ -158,7 +158,9 @@ struct Thread_Configured_control {
+  */
+ #pragma GCC diagnostic push
+ #pragma GCC diagnostic ignored "-Wpedantic"
++  RTEMS_NESTED_FLEXIBLE_ARRAY_BEGIN
+   Thread_Control Control;
++  RTEMS_NESTED_FLEXIBLE_ARRAY_END
+ #pragma GCC diagnostic pop
+ 
+   #if CONFIGURE_MAXIMUM_USER_EXTENSIONS > 0
+@@ -219,7 +221,9 @@ struct Thread_queue_Configured_heads {
+  */
+ #pragma GCC diagnostic push
+ #pragma GCC diagnostic ignored "-Wpedantic"
++  RTEMS_NESTED_FLEXIBLE_ARRAY_BEGIN
+   Thread_queue_Heads Heads;
++  RTEMS_NESTED_FLEXIBLE_ARRAY_END
+ #pragma GCC diagnostic pop
+   Thread_queue_Priority_queue Priority[ _CONFIGURE_SCHEDULER_COUNT ];
+ };
+diff --git a/cpukit/include/rtems/linkersets.h b/cpukit/include/rtems/linkersets.h
+index a5d7b1b037..db781443cc 100644
+--- a/cpukit/include/rtems/linkersets.h
++++ b/cpukit/include/rtems/linkersets.h
+@@ -135,6 +135,16 @@ static inline uintptr_t _Linker_set_Obfuscate( const void *ptr )
+   RTEMS_LINKER_SET_ALIGN( type ) type RTEMS_LINKER_SET_END( set )[ 0 ] \
+   RTEMS_SECTION( ".rtemsrwset." #set ".end" ) RTEMS_USED
+ 
++/*
++ * Chips-IT: like RTEMS_LINKER_RWSET(), but the begin and end of the set are
++ * aligned by alignment, which shall be at least RTEMS_ALIGNOF( type ).
++ */
++#define RTEMS_LINKER_RWSET_ALIGNED( set, type, alignment ) \
++  RTEMS_ALIGNED( alignment ) type RTEMS_LINKER_SET_BEGIN( set )[ 0 ] \
++  RTEMS_SECTION( ".rtemsrwset." #set ".begin" ) RTEMS_USED; \
++  RTEMS_ALIGNED( alignment ) type RTEMS_LINKER_SET_END( set )[ 0 ] \
++  RTEMS_SECTION( ".rtemsrwset." #set ".end" ) RTEMS_USED
++
+ #define RTEMS_LINKER_RWSET_ITEM_ORDERED_DECLARE( set, type, item, order ) \
+   extern RTEMS_LINKER_SET_ALIGN( type ) type _Linker_set_##set##_##item \
+   RTEMS_SECTION( ".rtemsrwset." #set ".content.0." RTEMS_XSTRING( order ) )
+diff --git a/cpukit/include/rtems/rtems/message.h b/cpukit/include/rtems/rtems/message.h
+index fb8ab799f2..454a8c7201 100644
+--- a/cpukit/include/rtems/rtems/message.h
++++ b/cpukit/include/rtems/rtems/message.h
+@@ -920,7 +920,9 @@ rtems_status_code rtems_message_queue_flush( rtems_id id, uint32_t *count );
+  */
+ #define RTEMS_MESSAGE_QUEUE_BUFFER( _maximum_message_size )      \
+   struct {                                                       \
++    RTEMS_NESTED_FLEXIBLE_ARRAY_BEGIN                            \
+     CORE_message_queue_Buffer _buffer;                           \
++    RTEMS_NESTED_FLEXIBLE_ARRAY_END                              \
+     char                      _message[ _maximum_message_size ]; \
+   }
+ 
+diff --git a/cpukit/include/rtems/rtems/semdata.h b/cpukit/include/rtems/rtems/semdata.h
+index 51247d9380..b3b991ff38 100644
+--- a/cpukit/include/rtems/rtems/semdata.h
++++ b/cpukit/include/rtems/rtems/semdata.h
+@@ -139,7 +139,9 @@ void _Semaphore_MP_Send_extract_proxy(
+     Semaphore_Control Semaphore;                              \
+     struct {                                                  \
+       Objects_Control  Object;                                \
++      RTEMS_NESTED_FLEXIBLE_ARRAY_BEGIN                       \
+       MRSP_Control     Control;                               \
++      RTEMS_NESTED_FLEXIBLE_ARRAY_END                         \
+       Priority_Control ceiling_priorities[ scheduler_count ]; \
+     } MRSP;                                                   \
+   } Semaphore_Configured_control;                             \
+diff --git a/cpukit/include/rtems/score/basedefs.h b/cpukit/include/rtems/score/basedefs.h
+index 654fb29724..a281b8708a 100644
+--- a/cpukit/include/rtems/score/basedefs.h
++++ b/cpukit/include/rtems/score/basedefs.h
+@@ -177,6 +177,27 @@ extern "C" {
+   #define RTEMS_ALIGNOF( _type_name ) sizeof( _type_name )
+ #endif
+ 
++/* Chips-IT: helpers for clang */
++
++/**
++ * @brief Encloses a structure member whose type ends with a flexible array
++ *   member, when it is not the last member of the enclosing structure.
++ *
++ * This layout is a GNU extension.  GCC warns about it only with -Wpedantic,
++ * clang warns with -Wgnu-variable-sized-type-not-at-end.  Put
++ * RTEMS_NESTED_FLEXIBLE_ARRAY_BEGIN before such a member and
++ * RTEMS_NESTED_FLEXIBLE_ARRAY_END after it.
++ */
++#if defined(__clang__)
++  #define RTEMS_NESTED_FLEXIBLE_ARRAY_BEGIN \
++    _Pragma( "clang diagnostic push" ) \
++    _Pragma( "clang diagnostic ignored \"-Wgnu-variable-sized-type-not-at-end\"" )
++  #define RTEMS_NESTED_FLEXIBLE_ARRAY_END _Pragma( "clang diagnostic pop" )
++#else
++  #define RTEMS_NESTED_FLEXIBLE_ARRAY_BEGIN
++  #define RTEMS_NESTED_FLEXIBLE_ARRAY_END
++#endif
++
+ /* Generated from spec:/rtems/basedefs/if/alloc-align */
+ 
+ /**
+diff --git a/cpukit/include/rtems/test.h b/cpukit/include/rtems/test.h
+index 282a77a3c5..0422b74d12 100644
+--- a/cpukit/include/rtems/test.h
++++ b/cpukit/include/rtems/test.h
+@@ -189,7 +189,9 @@ typedef struct {
+   )
+ #define T_VA_ARGS_SELECT( a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, ... ) a10
+ 
+-void T_check( const T_check_context *, bool, ... );
++/* ok is int: va_start() needs a last parameter not changed by the
++   default argument promotions */
++void T_check( const T_check_context *, int, ... );
+ 
+ extern const T_check_context T_special;
+ 
+diff --git a/cpukit/libcsupport/src/malloc.c b/cpukit/libcsupport/src/malloc.c
+index adccd9b2b7..59c6ec32c1 100644
+--- a/cpukit/libcsupport/src/malloc.c
++++ b/cpukit/libcsupport/src/malloc.c
+@@ -52,7 +52,16 @@ void *malloc( size_t size )
+     return NULL;
+   }
+ 
++#if defined( __clang__ )
++  /* Alignment 0 means no alignment, see
++     rtems_heap_allocate_aligned_with_boundary() */
++  #pragma clang diagnostic push
++  #pragma clang diagnostic ignored "-Wnon-power-of-two-alignment"
++#endif
+   return_this = rtems_heap_allocate_aligned_with_boundary( size, 0, 0 );
++#if defined( __clang__ )
++  #pragma clang diagnostic pop
++#endif
+   if ( !return_this ) {
+     errno = ENOMEM;
+     return (void *) 0;
+diff --git a/cpukit/libcsupport/src/malloc_deferred.c b/cpukit/libcsupport/src/malloc_deferred.c
+index 92fb77bb22..cf00ef5f02 100644
+--- a/cpukit/libcsupport/src/malloc_deferred.c
++++ b/cpukit/libcsupport/src/malloc_deferred.c
+@@ -130,6 +130,15 @@ void *rtems_malloc( size_t size )
+     return NULL;
+   }
+ 
++#if defined( __clang__ )
++  /* Alignment 0 means no alignment, see
++     rtems_heap_allocate_aligned_with_boundary() */
++  #pragma clang diagnostic push
++  #pragma clang diagnostic ignored "-Wnon-power-of-two-alignment"
++#endif
+   return rtems_heap_allocate_aligned_with_boundary( size, 0, 0 );
++#if defined( __clang__ )
++  #pragma clang diagnostic pop
++#endif
+ }
+ #endif
+diff --git a/cpukit/libcsupport/src/posix_devctl.c b/cpukit/libcsupport/src/posix_devctl.c
+index 7303d299a2..1cbe7e74b2 100644
+--- a/cpukit/libcsupport/src/posix_devctl.c
++++ b/cpukit/libcsupport/src/posix_devctl.c
+@@ -105,7 +105,11 @@ int posix_devctl(
+      * The FACE Technical Standard Edition 3.0 and newer requires the
+      * posix_devctl command to support the FIONBIO subcommand.
+      */
+-    case FIONBIO: {
++    /*
++     * FIONBIO (unsigned long) does not fit in dcmd (int, as POSIX requires):
++     * the value passed by the caller is converted to int in the same way.
++     */
++    case (int) FIONBIO: {
+       int tmp_flag;
+       int flag;
+ 
+diff --git a/cpukit/libcsupport/src/posix_memalign.c b/cpukit/libcsupport/src/posix_memalign.c
+index f5c012820c..f12d42314d 100644
+--- a/cpukit/libcsupport/src/posix_memalign.c
++++ b/cpukit/libcsupport/src/posix_memalign.c
+@@ -44,13 +44,20 @@
+ 
+ int posix_memalign( void **memptr, size_t alignment, size_t size )
+ {
+-  RTEMS_OBFUSCATE_VARIABLE( memptr );
++  void **result;
+ 
+-  if ( memptr == NULL ) {
++  /*
++   * memptr is declared nonnull: check a copy of it, hidden from the
++   * compiler, so that the check is neither removed nor warned about.
++   */
++  result = memptr;
++  RTEMS_OBFUSCATE_VARIABLE( result );
++
++  if ( result == NULL ) {
+     return EINVAL;
+   }
+ 
+-  *memptr = NULL;
++  *result = NULL;
+ 
+   if ( alignment < sizeof( void * ) ) {
+     return EINVAL;
+@@ -64,9 +71,9 @@ int posix_memalign( void **memptr, size_t alignment, size_t size )
+     return 0;
+   }
+ 
+-  *memptr = rtems_heap_allocate_aligned_with_boundary( size, alignment, 0 );
++  *result = rtems_heap_allocate_aligned_with_boundary( size, alignment, 0 );
+ 
+-  if ( *memptr == NULL ) {
++  if ( *result == NULL ) {
+     return ENOMEM;
+   }
+ 
+diff --git a/cpukit/libdl/rtl-obj.c b/cpukit/libdl/rtl-obj.c
+index 7a2cca5d8b..00d3a78d5d 100644
+--- a/cpukit/libdl/rtl-obj.c
++++ b/cpukit/libdl/rtl-obj.c
+@@ -1217,7 +1217,7 @@ static bool rtems_rtl_obj_file_load(rtems_rtl_obj* obj, int fd) {
+ }
+ 
+ static void rtems_rtl_obj_set_error(int num, const char* text) {
+-  rtems_rtl_set_error(num, text);
++  rtems_rtl_set_error(num, "%s", text);
+ }
+ 
+ size_t rtems_rtl_obj_get_reference(rtems_rtl_obj* obj) {
+diff --git a/cpukit/libdl/rtl-shell.c b/cpukit/libdl/rtl-shell.c
+index cfc2e78757..6d0ec5e5ee 100644
+--- a/cpukit/libdl/rtl-shell.c
++++ b/cpukit/libdl/rtl-shell.c
+@@ -767,7 +767,7 @@ int rtems_rtl_shell_archive(const rtems_printer* printer, int argc,
+     }
+ 
+     rtems_printf(printer, "%s%c\n", archive->name,
+-                 details | symbols | duplicates ? ':' : ' ');
++                 (details | symbols | duplicates) ? ':' : ' ');
+ 
+     if (details) {
+       rtems_printf(printer, "  size    : %zu\n", archive->size);
+diff --git a/cpukit/libdrvmgr/drvmgr_print.c b/cpukit/libdrvmgr/drvmgr_print.c
+index 5250ad2188..d65eac40c3 100644
+--- a/cpukit/libdrvmgr/drvmgr_print.c
++++ b/cpukit/libdrvmgr/drvmgr_print.c
+@@ -47,7 +47,7 @@ static int print_dev_found( struct drvmgr_dev *dev, void *arg )
+   char **pparg = arg;
+ 
+   if ( pparg && *pparg ) {
+-    printf( *pparg );
++    printf( "%s", *pparg );
+     *pparg = NULL;
+   }
+ 
+diff --git a/cpukit/libfs/src/ftpfs/tftpDriver.c b/cpukit/libfs/src/ftpfs/tftpDriver.c
+index 3394f431b8..ea80b5d625 100644
+--- a/cpukit/libfs/src/ftpfs/tftpDriver.c
++++ b/cpukit/libfs/src/ftpfs/tftpDriver.c
+@@ -530,6 +530,7 @@ static void send_error(
+   len = snprintf(
+     msg.errorMessage,
+     sizeof( msg.errorMessage ),
++    "%s",
+     error_message
+   );
+   if ( (size_t) len >= sizeof( msg.errorMessage ) ) {
+diff --git a/cpukit/libfs/src/jffs2/include/linux/list.h b/cpukit/libfs/src/jffs2/include/linux/list.h
+index efb7fb8019..020f5519fe 100644
+--- a/cpukit/libfs/src/jffs2/include/linux/list.h
++++ b/cpukit/libfs/src/jffs2/include/linux/list.h
+@@ -130,7 +130,7 @@ list_empty( struct list_head *list )
+    of the container structure */
+ 
+ #define list_entry( _list_, _type_, _member_ ) \
+-    ((_type_ *)((char *)(_list_)-(char *)(offsetof(_type_,_member_))))
++    ((_type_ *)((char *)(_list_) - offsetof(_type_,_member_)))
+ 
+ /* list_for_each - using _ent_, iterate through list _list_ */
+ 
+diff --git a/cpukit/libmisc/capture/capture-cli.c b/cpukit/libmisc/capture/capture-cli.c
+index 53b670bc30..22410dcc2c 100644
+--- a/cpukit/libmisc/capture/capture-cli.c
++++ b/cpukit/libmisc/capture/capture-cli.c
+@@ -85,7 +85,7 @@ static void rtems_capture_cli_open(
+   int               arg;
+ 
+   if ( argc <= 1 ) {
+-    fprintf( stdout, open_usage );
++    fputs( open_usage, stdout );
+     return;
+   }
+ 
+@@ -398,7 +398,7 @@ static void rtems_capture_cli_watch_add(
+   bool              valid_id = false;
+ 
+   if ( argc <= 1 ) {
+-    fprintf( stdout, watch_add_usage );
++    fputs( watch_add_usage, stdout );
+     return;
+   }
+ 
+@@ -461,7 +461,7 @@ static void rtems_capture_cli_watch_del(
+   bool              valid_id = false;
+ 
+   if ( argc <= 1 ) {
+-    fprintf( stdout, watch_del_usage );
++    fputs( watch_del_usage, stdout );
+     return;
+   }
+ 
+@@ -525,7 +525,7 @@ static void rtems_capture_cli_watch_control(
+   bool              enable = false;
+ 
+   if ( argc <= 2 ) {
+-    fprintf( stdout, watch_control_usage );
++    fputs( watch_control_usage, stdout );
+     return;
+   }
+ 
+@@ -588,7 +588,7 @@ static void rtems_capture_cli_watch_global(
+   bool              enable = false;
+ 
+   if ( argc <= 1 ) {
+-    fprintf( stdout, watch_global_usage );
++    fputs( watch_global_usage, stdout );
+     return;
+   }
+ 
+@@ -638,7 +638,7 @@ static void rtems_capture_cli_watch_ceiling(
+   rtems_task_priority priority = 0;
+ 
+   if ( argc <= 1 ) {
+-    fprintf( stdout, watch_ceiling_usage );
++    fputs( watch_ceiling_usage, stdout );
+     return;
+   }
+ 
+@@ -684,7 +684,7 @@ static void rtems_capture_cli_watch_floor(
+   rtems_task_priority priority = 0;
+ 
+   if ( argc <= 1 ) {
+-    fprintf( stdout, watch_floor_usage );
++    fputs( watch_floor_usage, stdout );
+     return;
+   }
+ 
+@@ -789,7 +789,7 @@ static void rtems_capture_cli_trigger_worker( int set, int argc, char **argv )
+       switch ( argv[ arg ][ 1 ] ) {
+         case '?':
+           fprintf( stdout, trigger_set_usage, set ? "ctset" : "ctclear" );
+-          fprintf( stdout, trigger_set_types );
++          fputs( trigger_set_types, stdout );
+           return;
+         default:
+           fprintf( stdout, "warning: option -%c ignored\n", argv[ arg ][ 1 ] );
+diff --git a/cpukit/libmisc/capture/capture.c b/cpukit/libmisc/capture/capture.c
+index 43b06aed83..622f16ca85 100644
+--- a/cpukit/libmisc/capture/capture.c
++++ b/cpukit/libmisc/capture/capture.c
+@@ -173,16 +173,6 @@ static inline bool rtems_capture_match_names( rtems_name lhs, rtems_name rhs )
+   return lhs == rhs;
+ }
+ 
+-/*
+- * This function compares rtems_ids. It protects the
+- * capture engine from a change to the way id are supported
+- * in RTEMS.
+- */
+-static inline bool rtems_capture_match_ids( rtems_id lhs, rtems_id rhs )
+-{
+-  return lhs == rhs;
+-}
+-
+ /*
+  * This function matches a name and/or id.
+  */
+@@ -212,16 +202,6 @@ static inline bool rtems_capture_match_name_id(
+   return false;
+ }
+ 
+-/*
+- * This function duplicates an rtems_names. It protects the
+- * capture engine from a change to the way names are supported
+- * in RTEMS.
+- */
+-static inline void rtems_capture_dup_name( rtems_name *dst, rtems_name src )
+-{
+-  *dst = src;
+-}
+-
+ /*
+  * This function sees if a BY control is in the BY names. The use
+  * of the valid_mask in this way assumes the number of trigger
+diff --git a/cpukit/libmisc/cpuuse/cpuusagetop.c b/cpukit/libmisc/cpuuse/cpuusagetop.c
+index 21a3b62ba5..534290a197 100644
+--- a/cpukit/libmisc/cpuuse/cpuusagetop.c
++++ b/cpukit/libmisc/cpuuse/cpuusagetop.c
+@@ -106,24 +106,6 @@ typedef struct {
+ #define RTEMS_TOP_SORT_CURRENT     ( 4 )
+ #define RTEMS_TOP_SORT_MAX         ( 4 )
+ 
+-static inline bool equal_to_uint32_t( uint32_t *lhs, uint32_t *rhs )
+-{
+-  if ( *lhs == *rhs ) {
+-    return true;
+-  } else {
+-    return false;
+-  }
+-}
+-
+-static inline bool less_than_uint32_t( uint32_t *lhs, uint32_t *rhs )
+-{
+-  if ( *lhs < *rhs ) {
+-    return true;
+-  } else {
+-    return false;
+-  }
+-}
+-
+ #define CPU_usage_Equal_to( _lhs, _rhs )  _Timestamp_Equal_to( _lhs, _rhs )
+ #define CPU_usage_Set_to_zero( _time )    _Timestamp_Set_to_zero( _time )
+ #define CPU_usage_Less_than( _lhs, _rhs ) _Timestamp_Less_than( _lhs, _rhs )
+diff --git a/cpukit/libmisc/dummy/default-configuration.c b/cpukit/libmisc/dummy/default-configuration.c
+index 2db52e2b5a..058d18ceaa 100644
+--- a/cpukit/libmisc/dummy/default-configuration.c
++++ b/cpukit/libmisc/dummy/default-configuration.c
+@@ -68,7 +68,7 @@ static void Init( rtems_task_argument arg )
+         }
+ 
+         ++argc;
+-        command = '\0';
++        command = NULL;
+       }
+ 
+       /*
+diff --git a/cpukit/libmisc/mouse/contrib/mouse_parser.c b/cpukit/libmisc/mouse/contrib/mouse_parser.c
+index 5701dcd9f5..0d768dc4ac 100644
+--- a/cpukit/libmisc/mouse/contrib/mouse_parser.c
++++ b/cpukit/libmisc/mouse/contrib/mouse_parser.c
+@@ -76,7 +76,6 @@
+ /* local data */
+ static int     state;            /* IDLE, XSET, ... */
+ static BUTTON  buttons;          /* current mouse buttons pressed*/
+-static BUTTON  availbuttons;     /* which buttons are available */
+ static COORD   xd;               /* change in x */
+ static COORD   yd;               /* change in y */
+ 
+@@ -122,7 +121,6 @@ int mouse_parser_initialize(const char *type)
+   printk("Device: /dev/mouse -- mouse type is: %s\n", type );
+ 
+   /* initialize data*/
+-  availbuttons = left | middle | right;
+   state = IDLE;
+   buttons = 0;
+   xd = 0;
+diff --git a/cpukit/libmisc/regulator/regulator.c b/cpukit/libmisc/regulator/regulator.c
+index 0f22791dc9..e6dab28804 100644
+--- a/cpukit/libmisc/regulator/regulator.c
++++ b/cpukit/libmisc/regulator/regulator.c
+@@ -447,7 +447,7 @@ static inline _Regulator_Control *_Regulator_Get(
+     return NULL;
+   }
+ 
+-  status = RTEMS_SUCCESSFUL;
++  *status = RTEMS_SUCCESSFUL;
+   return the_regulator;
+ }
+ 
+diff --git a/cpukit/libmisc/shell/main_edit.c b/cpukit/libmisc/shell/main_edit.c
+index 67993c09df..d22de5ea58 100644
+--- a/cpukit/libmisc/shell/main_edit.c
++++ b/cpukit/libmisc/shell/main_edit.c
+@@ -58,8 +58,10 @@
+ #ifndef O_BINARY
+ #define O_BINARY 0
+ #endif
++#ifdef __linux__
+ static int linux_console;
+ #endif
++#endif
+ 
+ #define MINEXTEND      32768
+ #define LINEBUF_EXTRA  32
+@@ -2239,7 +2241,9 @@ static int rtems_shell_main_edit(int argc, char *argv[])
+   tcsetattr(0, TCSANOW, &tio);
+ #endif
+   if (getenv("TERM") && strcmp(getenv("TERM"), "linux") == 0) {
++#ifdef __linux__
+     linux_console = 1;
++#endif
+   } else {
+     outstr(CLRSCR);
+     outstr("\033[3 q");  // xterm
+diff --git a/cpukit/libmisc/shell/main_mknod.c b/cpukit/libmisc/shell/main_mknod.c
+index 9160877dfb..f6e4a394c1 100644
+--- a/cpukit/libmisc/shell/main_mknod.c
++++ b/cpukit/libmisc/shell/main_mknod.c
+@@ -101,7 +101,9 @@ rtems_shell_mknod_exit (rtems_shell_mknod_globals* globals, int code)
+ #include "mknod-pack_dev.c"
+ 
+ #pragma GCC diagnostic push
++#if !defined(__clang__)
+ #pragma GCC diagnostic ignored "-Wclobbered"
++#endif
+ 
+ static int
+ rtems_shell_main_mknod(int argc, char *argv[])
+diff --git a/cpukit/libmisc/shell/shell.c b/cpukit/libmisc/shell/shell.c
+index 17c4e9c253..e72783b1f8 100644
+--- a/cpukit/libmisc/shell/shell.c
++++ b/cpukit/libmisc/shell/shell.c
+@@ -771,7 +771,7 @@ static bool rtems_shell_login(rtems_shell_env_t *env, FILE * in,FILE * out)
+                 fprintf(out,"(" CPU_NAME "/" CPU_MODEL_NAME ")");
+                 break;
+               case 'r':
+-                fprintf(out,rtems_get_version_string());
++                fputs(rtems_get_version_string(), out);
+                 break;
+               case 'v':
+                 fprintf(
+diff --git a/cpukit/libmisc/untar/untar.c b/cpukit/libmisc/untar/untar.c
+index 4e4f6d9d46..17da2d8a58 100644
+--- a/cpukit/libmisc/untar/untar.c
++++ b/cpukit/libmisc/untar/untar.c
+@@ -365,7 +365,7 @@ int Untar_FromMemory_Print(
+         size_t  blocks = ctx.nblocks;
+         while ( blocks > 0 ) {
+           size_t  blks = blocks > TAR_WORK_BLOCKS ? TAR_WORK_BLOCKS : blocks;
+-          ssize_t len = MIN( blks * TAR_BLOCK_SIZE, file_size );
++          ssize_t len = MIN( blks * TAR_BLOCK_SIZE, (size_t) file_size );
+           ssize_t n = write( fd, &tar_ptr[ ptr ], len );
+           if ( n != len ) {
+             Print_Error( printer, "write", ctx.file_path );
+diff --git a/cpukit/libtest/t-test.c b/cpukit/libtest/t-test.c
+index 67f5b8c84c..7565dd6d8d 100644
+--- a/cpukit/libtest/t-test.c
++++ b/cpukit/libtest/t-test.c
+@@ -709,7 +709,7 @@ static void T_check_print_steps(
+   }
+ }
+ 
+-void T_check( const T_check_context *t, bool ok, ... )
++void T_check( const T_check_context *t, int ok, ... )
+ {
+   T_context   *ctx;
+   va_list      ap;
+diff --git a/cpukit/posix/src/mmap.c b/cpukit/posix/src/mmap.c
+index cf58e3791b..939fc645a2 100644
+--- a/cpukit/posix/src/mmap.c
++++ b/cpukit/posix/src/mmap.c
+@@ -155,7 +155,7 @@ void *mmap(
+       errno = EINVAL;
+       return MAP_FAILED;
+     }
+-    if ( addr + len < addr ) {
++    if ( (uintptr_t) addr + len < (uintptr_t) addr ) {
+       errno = EINVAL;
+       return MAP_FAILED;
+     }
+diff --git a/cpukit/posix/src/munmap.c b/cpukit/posix/src/munmap.c
+index 0947800e9c..291151d4d9 100644
+--- a/cpukit/posix/src/munmap.c
++++ b/cpukit/posix/src/munmap.c
+@@ -57,7 +57,7 @@ int munmap( void *addr, size_t len )
+   }
+ 
+   /* Check for illegal addresses. Watch out for address wrap. */
+-  if ( addr + len < addr ) {
++  if ( (uintptr_t) addr + len < (uintptr_t) addr ) {
+     errno = EINVAL;
+     return -1;
+   }
+diff --git a/cpukit/score/src/contrib/kern_tc.c b/cpukit/score/src/contrib/kern_tc.c
+index 18f811dad6..808929e4d7 100644
+--- a/cpukit/score/src/contrib/kern_tc.c
++++ b/cpukit/score/src/contrib/kern_tc.c
+@@ -1917,12 +1917,14 @@ SYSCTL_PROC(_kern_timecounter, OID_AUTO, choice,
+  *  Return true if the driver is aware of the abi version extensions in the
+  *  pps_state structure, and it supports at least the given abi version number.
+  */
++#ifndef __rtems__
+ static inline int
+ abi_aware(struct pps_state *pps, int vers)
+ {
+ 
+ 	return ((pps->kcmode & KCMODE_ABIFLAG) && pps->driver_abi >= vers);
+ }
++#endif /* __rtems__ */
+ 
+ static int
+ pps_fetch(struct pps_fetch_args *fapi, struct pps_state *pps)
+diff --git a/cpukit/score/src/percpudata.c b/cpukit/score/src/percpudata.c
+index 7c36c779f1..04d8799c08 100644
+--- a/cpukit/score/src/percpudata.c
++++ b/cpukit/score/src/percpudata.c
+@@ -46,17 +46,15 @@
+ 
+ #include <string.h>
+ 
+-RTEMS_LINKER_RWSET(
+-  _Per_CPU_Data,
+ #if defined( RTEMS_SMP )
+-  /*
+-   * In SMP configurations, prevent false cache line sharing of per-processor
+-   * data with a proper alignment.
+-   */
+-  RTEMS_ALIGNED( CPU_CACHE_LINE_BYTES )
++/*
++ * In SMP configurations, prevent false cache line sharing of per-processor
++ * data with a proper alignment.
++ */
++RTEMS_LINKER_RWSET_ALIGNED( _Per_CPU_Data, char, CPU_CACHE_LINE_BYTES );
++#else
++RTEMS_LINKER_RWSET( _Per_CPU_Data, char );
+ #endif
+-    char
+-);
+ 
+ #if defined( RTEMS_SMP )
+ static void _Per_CPU_Data_initialize( void )
+diff --git a/cpukit/score/src/userextiterate.c b/cpukit/score/src/userextiterate.c
+index 57e4fdc98c..617f1b4cee 100644
+--- a/cpukit/score/src/userextiterate.c
++++ b/cpukit/score/src/userextiterate.c
+@@ -218,7 +218,9 @@ void _User_extensions_Iterate(
+    * at the call to _Chain_Iterator_destroy(). So it is not left dangling.
+    */
+   #pragma GCC diagnostic push
++  #if !defined( __clang__ )
+   #pragma GCC diagnostic ignored "-Wdangling-pointer="
++  #endif
+   _Chain_Iterator_initialize(
+     &_User_extensions_List.Active,
+     &_User_extensions_List.Iterators,
+diff --git a/testsuites/samples/paranoia/paranoia.c b/testsuites/samples/paranoia/paranoia.c
+index fc97771d14..09ac526123 100644
+--- a/testsuites/samples/paranoia/paranoia.c
++++ b/testsuites/samples/paranoia/paranoia.c
+@@ -1582,7 +1582,7 @@ or  1/3  and  3/9  and  9/27 may disagree"
+       break;
+ 
+     case 3:
+-      X = X;
++      /* X is unchanged */
+       break;
+ 
+     case 4:

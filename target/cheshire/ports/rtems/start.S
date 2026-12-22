@@ -35,6 +35,15 @@
 #include <bsp/linker-symbols.h>
 #include <bspopts.h>
 
+/*
+ * Chips-IT: load the value of an absolute symbol (a size computed in the
+ * linker script, below 2 GiB) with lui/addi. LADDR (lla: auipc/addi) is
+ * PC-relative and the distance from the code in RAM to a small absolute value
+ * can exceed +-2 GiB: GNU ld rewrites auipc into lui when it relaxes, ld.lld
+ * (Clang toolchain) reports the relocation out of range.
+ */
+#define LABSVAL(reg, sym) lui reg, %hi(sym); addi reg, reg, %lo(sym)
+
 PUBLIC(_start)
 
 	.section	.bsp_start_text, "wax", @progbits
@@ -111,7 +120,7 @@ csrc    mie, t0
 	/* Clear .bss */
 	LADDR	a0, bsp_section_bss_begin
 	li	a1, 0
-	LADDR	a2, bsp_section_bss_size
+	LABSVAL(a2, bsp_section_bss_size)
 	call	memset
 
 #ifdef BSP_START_COPY_FDT_FROM_U_BOOT
@@ -187,7 +196,7 @@ RISCV_Start_on_processor:
 	 */
 #ifdef RTEMS_SMP
 	LADDR	sp, _ISR_Stack_area_begin
-	LADDR	t2, _ISR_Stack_size
+	LABSVAL(t2, _ISR_Stack_size)
 	li	t3, RISCV_BOOT_HARTID
 	sub	a0, a0, t3
 

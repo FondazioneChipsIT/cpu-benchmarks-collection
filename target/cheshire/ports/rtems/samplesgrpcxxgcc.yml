@@ -1,0 +1,24 @@
+SPDX-License-Identifier: CC-BY-SA-4.0 OR BSD-2-Clause
+build-type: group
+cflags: []
+copyrights:
+- Copyright (C) 2026 Chips-IT
+cppflags: []
+cxxflags: []
+description: |
+  C++ samples cdtest and iostream only with GCC: they need the C++ standard
+  library (<cstdio>, <iostream>), libstdc++ in the GCC toolchain; the LLVM
+  toolchain (toolchain/build-llvm-toolchain.sh) has no libc++.
+enabled-by:
+- gcc
+includes: []
+install: []
+ldflags: []
+links:
+- role: build-dependency
+  uid: cdtest
+- role: build-dependency
+  uid: iostream
+type: build
+use-after: []
+use-before: []

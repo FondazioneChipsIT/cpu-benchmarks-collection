@@ -25,7 +25,13 @@ ALL_BENCHMARKS := $(notdir $(wildcard $(ROOT)/benchmarks/deps/*)) rtems-bsp
 # RTEMS paths
 # -----------------------------------------------------------
 RTEMS_PORTS_DIR := $(ROOT)/target/$(PLATFORM)/ports/rtems
-RTEMS_TOOLCHAIN_INSTALL_DIR := $(RTEMS_PORTS_DIR)/toolchain/compiler-strict 
+# RTEMS compiler: gcc (default) or clang (LLVM 23, make rtems-toolchain-llvm)
+RTEMS_COMPILER ?= gcc
+ifeq ($(RTEMS_COMPILER),clang)
+RTEMS_TOOLCHAIN_INSTALL_DIR := $(RTEMS_PORTS_DIR)/toolchain/llvm-23
+else
+RTEMS_TOOLCHAIN_INSTALL_DIR := $(RTEMS_PORTS_DIR)/toolchain/compiler-strict
+endif
 RTEMS_DIR := $(ROOT)/benchmarks/deps/rtems
 
 # ------------------------------------------------------------
@@ -148,12 +154,19 @@ rtems-toolchain:
 		$(RTEMS_PORTS_DIR)/toolchain/rsb-strict \
 		$(RTEMS_TOOLCHAIN_INSTALL_DIR)
 
+# Build the LLVM 23 toolchain (toolchain/llvm-23), for RTEMS_COMPILER=clang
+.PHONY: rtems-toolchain-llvm
+rtems-toolchain-llvm:
+	@echo "[TOOLCHAIN] Building LLVM 23 toolchain..."
+	@$(RTEMS_PORTS_DIR)/toolchain/build-llvm-toolchain.sh
+
 # Se BENCHMARK e' rtems o rtems-bsp, delega a rtems-bsp.mk
 ifeq ($(filter rtems rtems-bsp,$(BENCHMARK)),$(BENCHMARK))
 build:
 	@echo "[RTEMS] Compiling BSP RTEMS for $(PLATFORM)..."
 	$(MAKE) -f $(ROOT)/benchmarks/rtems-bsp.mk \
 		PLATFORM=$(PLATFORM) \
+		RTEMS_COMPILER=$(RTEMS_COMPILER) \
 		RTEMS_TOOLS=$(RTEMS_TOOLCHAIN_INSTALL_DIR) \
 		BSP_DIR=$(RTEMS_PORTS_DIR) \
 		all
@@ -234,6 +247,7 @@ clean:
 clean-rtems:
 	$(MAKE) -f $(ROOT)/benchmarks/rtems-bsp.mk \
 		PLATFORM=$(PLATFORM) \
+		RTEMS_COMPILER=$(RTEMS_COMPILER) \
 		RTEMS_TOOLS=$(RTEMS_TOOLCHAIN_INSTALL_DIR) \
 		BSP_DIR=$(RTEMS_PORTS_DIR) \
 		clean
@@ -241,6 +255,7 @@ clean-rtems:
 distclean-rtems:
 	$(MAKE) -f $(ROOT)/benchmarks/rtems-bsp.mk \
 		PLATFORM=$(PLATFORM) \
+		RTEMS_COMPILER=$(RTEMS_COMPILER) \
 		RTEMS_TOOLS=$(RTEMS_TOOLCHAIN_INSTALL_DIR) \
 		BSP_DIR=$(RTEMS_PORTS_DIR) \
 		distclean

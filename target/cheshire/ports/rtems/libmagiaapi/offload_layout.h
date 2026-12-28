@@ -8,13 +8,14 @@
 //   - the MBOX_* codes                                  (HERO2/sw/libhero/include/libhero/host/hero_api.h)
 //
 // MAGIA v4 memory map (magia-sdk/gvsoc/pulp/pulp/chips/magia_v4/arch.py, magia_v4/link.ld):
-//   L2           0xC000_0000 - 0xFFFF_EFFF (L2_SIZE = 0x3FFF_F000 by default)
-//   code         0xCC00_0000 (instrram, 32 KB)    <- DO NOT use
-//   data/.bss    0xCC01_0000 (dataram)            <- DO NOT use
+//   RTEMS RAM    0x8000_0000 - 0x8BEF_FFFF (outside the L2, not visible to MAGIA)
+//   L2           0x8C00_0000 - 0xFFFF_EFFF (UMA_L2_SIZE = 0x73FF_F000)
+//   code         0x8C00_0000 (instrram, 32 KB)    <- DO NOT use
+//   data/.bss    0x8C01_0000 (dataram)            <- DO NOT use
 //   TEST_END     0xCCFF_0000                      <- DO NOT use
 //   stdout       0xFFFF_0004                      <- DO NOT use
 //   CSR page     0xFFFF_F000 (fetch enable, entry @ +0x8; csr-memdev, not L2)
-// The offload structures are therefore placed at the beginning of the L2.
+// The offload structures are placed at 0xC000_0000, above the MAGIA image.
 //
 // Riccardo: this file is the contract to share with the RTEMS host. With UMA
 // memory (QEMU + GVSoC) host and MAGIA see the L2 at the SAME addresses, so
@@ -63,7 +64,7 @@
 // host places the buffers shared with MAGIA (MAGIA_OMP_SHARED, magia_api.h).
 // Same values as the L2_OMP_SHM region of ports/rtems/linkcmds.yml.
 #define OFL_SHM_BASE     0xC1000000u
-#define OFL_SHM_END      0xCC000000u   // MAGIA code starts here
+#define OFL_SHM_END      0xCC000000u   // below TEST_END (0xCCFF_0000)
 
 // ---- Protocol: identical to HERO (hero_api.h / sw_mailbox.h) ----------------
 #define MBOX_DEVICE_START  (0x02U)   // host->dev: START, &function, &argbuf, 0

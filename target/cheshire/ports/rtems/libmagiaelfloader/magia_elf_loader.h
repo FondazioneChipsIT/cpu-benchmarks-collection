@@ -24,12 +24,15 @@ extern "C" {
 #define FETCH_ENABLE_PATTERN 0x1A2B3C4E
                              
 /*
- * MAGIA L2 window as seen by RTEMS (gvsoc pulp/chips/magia_v2/arch.py:
- * L2_ADDR_START, L2_SIZE). GVSoC backs it with the QEMU RAM (UMA), so the
- * segments are copied directly at their physical address.
+ * MAGIA L2 window as seen by RTEMS (gvsoc pulp/chips/magia_v4/arch.py:
+ * UMA_L2_ADDR_START). GVSoC backs it with the QEMU RAM (UMA), so the segments
+ * are copied directly at their physical address. The MAGIA image starts at
+ * MAGIA_L2_START; the RAM of RTEMS (0x8000_0000 - 0x8BEF_FFFF, optrambegin.yml
+ * and optramsize.yml) is below it. The end is the last byte before TEST_END
+ * (0xCCFF_0000).
  */
-#define MAGIA_L2_START 0xC0000000UL
-#define MAGIA_L2_END   ( MAGIA_L2_START + 0x0CFEFFFFUL )
+#define MAGIA_L2_START 0x8C000000UL
+#define MAGIA_L2_END   0xCCFEFFFFUL
 
 /*
  * MAGIA fetch enable, GVSoC polls this address for the FETCH_ENABLE_PATTERN,

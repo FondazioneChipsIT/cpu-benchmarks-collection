@@ -63,18 +63,21 @@ with PdfPages(OUT) as pdf:
             ha="center", fontsize=8.5, color="#555")
 
     # Left: whole L2
-    ax.text(0.20, 0.895, "Whole L2  (0xC000_0000 – 0xFFFF_FFFF, 1 GB)", ha="center", fontsize=10, weight="bold")
+    ax.text(0.20, 0.895, "RTEMS RAM and L2  (0x8000_0000 – 0xFFFF_FFFF, 2 GB)", ha="center", fontsize=10, weight="bold")
     L = [
-        ("0xC000_0000", "0xC0FF_FFFF", 2.3, C_OFL, "Offload region · 16 MB", "host <-> device contract", "white", None, "ofl"),
-        ("0xC100_0000", "0xCBFF_FFFF", 2.2, C_SHM, ".omp_offloaded_buffer_L2 · 176 MB", "region L2_OMP_SHM, NOLOAD\nzero-copy buffers, MAGIADEV_SHMMEM", "white", None, "shm"),
-        ("0xCC00_0000", "0xCC00_7FFF", 0.9, C_RES, "code (instrram) · 32 KB", "DO NOT use", "white", None, None),
-        ("0xCC00_8000", None, 0.45, C_FREE, "unused · 32 KB", None, "black", None, None),
-        ("0xCC01_0000", "0xCCF0_FFFF", 0.9, C_RES, "data / .bss (dataram) · 15 MB", "DO NOT use", "white", None, None),
-        ("0xCCF1_0000", None, 0.45, C_FREE, "unused · 896 KB", None, "black", None, None),
+        ("0x8000_0000", "0x8BEF_FFFF", 1.0, C_CTRL, "RAM of RTEMS · 191 MB", "not visible to MAGIA", "black", None, None),
+        ("0x8BF0_0000", None, 0.45, C_FREE, "unused · 1 MB", None, "black", None, None),
+        ("0x8C00_0000", "0x8C00_7FFF", 0.9, C_RES, "code (instrram) · 32 KB", "start of the L2, DO NOT use", "white", None, None),
+        ("0x8C00_8000", None, 0.45, C_FREE, "unused · 32 KB", None, "black", None, None),
+        ("0x8C01_0000", "0x8CF0_FFFF", 0.9, C_RES, "data / .bss (dataram) · 15 MB", "DO NOT use", "white", None, None),
+        ("0x8CF1_0000", None, 0.45, C_FREE, "unused · ≈ 817 MB", None, "black", None, None),
+        ("0xC000_0000", "0xC0FF_FFFF", 2.0, C_OFL, "Offload region · 16 MB", "host <-> device contract", "white", None, "ofl"),
+        ("0xC100_0000", "0xCBFF_FFFF", 1.9, C_SHM, ".omp_offloaded_buffer_L2 · 176 MB", "region L2_OMP_SHM, NOLOAD\nzero-copy buffers, MAGIADEV_SHMMEM", "white", None, "shm"),
+        ("0xCC00_0000", None, 0.45, C_FREE, "unused · 15.94 MB", None, "black", None, None),
         ("0xCCFF_0000", "0xCCFF_03FF", 0.7, C_RES, "TEST_END · 1 KB", "DO NOT use", "white", None, None),
         ("0xCCFF_0400", None, 1.2, C_FREE, "unused · ≈ 816 MB", None, "black", None, None),
         ("0xFFFF_0004", "0xFFFF_0007", 0.8, C_RES, "stdout · 4 B", "DO NOT use", "white", None, None),
-        ("0xFFFF_0008", "0xFFFF_EFFF", 0.6, C_FREE, "unused · ≈ 60 KB (end of L2 / host RAM)", None, "black", None, None),
+        ("0xFFFF_0008", "0xFFFF_EFFF", 0.6, C_FREE, "unused · ≈ 60 KB (end of L2)", None, "black", None, None),
         ("0xFFFF_F000", "0xFFFF_FFFF", 0.9, C_RES, "CSR page (csr-memdev) · 4 KB", "fetch enable @ 0x..F000\nentry point @ 0x..F008", "white", None, None),
     ]
     r = stack(ax, 0.11, 0.20, 0.06, 0.87, L)
@@ -102,7 +105,7 @@ with PdfPages(OUT) as pdf:
     ax.add_patch(Polygon([[0.31, oy1], [zx - 0.075, 0.87], [zx - 0.075, 0.06], [0.31, oy0]],
                          closed=True, facecolor=C_OFL, alpha=0.12, edgecolor=C_OFL, lw=0.8, ls="--"))
     # notes right side
-    ax.text(0.83, 0.70, "UMA (QEMU + GVSoC):\nhost and MAGIA see L2\nat the SAME addresses.\n\nThe launcher backs the\nwhole 2G guest RAM with\none shared memfd that\nGVSoC maps as the L2.\nL2 is never cached.",
+    ax.text(0.83, 0.70, "UMA (QEMU + GVSoC):\nhost and MAGIA see L2\nat the SAME addresses.\n\nThe launcher backs the\nwhole guest RAM (from\n0x8000_0000) with one\nshared memfd. GVSoC\nmaps it from 0x8C00_0000\nas the L2, never cached.",
             fontsize=7.5, va="center", ha="left", color="#333",
             bbox=dict(boxstyle="round,pad=0.5", fc="#FFF8DC", ec="#C9A227"))
     ax.text(0.83, 0.30, ".omp_offloaded_buffer_L2\n(0xC100_0000–0xCBFF_FFFF)\n\nstatic int32_t A[N]\n      MAGIA_OMP_SHARED;\n\nlinker symbols:\n__omp_offloaded_buffer_L2_begin\n__omp_offloaded_buffer_L2_end\n\ntest_omp_offload:\n shm_result @ 0xC100_0000\n shm_B      @ 0xC100_0008\n shm_A      @ 0xC100_0208",
@@ -128,7 +131,7 @@ with PdfPages(OUT) as pdf:
         ("OFL_HEAP_BASE", "0xC001_0000", "", "Heap start (data/arg buffers)"),
         ("OFL_HEAP_END", "0xC100_0000", "", "Heap end (exclusive) -> 0xFF_0000 B"),
         ("OFL_SHM_BASE", "0xC100_0000", "", "Zero-copy window start (L2_OMP_SHM)"),
-        ("OFL_SHM_END", "0xCC00_0000", "176 MB", "Window end (exclusive), MAGIA code"),
+        ("OFL_SHM_END", "0xCC00_0000", "176 MB", "Window end (exclusive)"),
     ]
     ax.text(0.04, 0.905, "Address symbols", fontsize=11, weight="bold")
     t = ax.table(cellText=[list(r) for r in rows], colLabels=["Symbol", "Value", "Size", "Meaning"],
@@ -196,7 +199,7 @@ with PdfPages(OUT) as pdf:
     ax.annotate("", xy=(hx, y), xytext=(dx, y), arrowprops=dict(arrowstyle="->", color="#2E7D32", lw=1.4))
     ax.text((hx + dx) / 2, y + 0.012, "mailbox traffic: START / DONE / STOP", ha="center", fontsize=7.5, color="#2E7D32")
 
-    ax.text(0.5, 0.03, "Generated from offload_layout.h – 2026-11-20", ha="center", fontsize=7, color="#888")
+    ax.text(0.5, 0.03, "Generated from offload_layout.h – 2026-12-28", ha="center", fontsize=7, color="#888")
     pdf.savefig(fig); plt.close(fig)
 
     # ---------------- Page 3: OpenMP devices ----------------

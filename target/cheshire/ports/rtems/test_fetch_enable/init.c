@@ -51,8 +51,8 @@ const char rtems_test_name[] = "FETCH ENABLE";
 /*
  * Fixed RTEMS <-> MAGIA exchange buffer in the shared memory, independent of
  * the application layout (gvsoc pulp/chips/magia_v2/arch.py, UMA_EXCHANGE_ADDR).
- * GVSoC maps the MAGIA L2 (0xC000_0000) on the part of the QEMU RAM seen at
- * 0xC000_0000, so RTEMS and MAGIA use the same address: 0xC100_0000.
+ * GVSoC maps the MAGIA L2 (from 0x8C00_0000) on the part of the QEMU RAM seen at
+ * the same addresses, so RTEMS and MAGIA use the same address: 0xC100_0000.
  * Outside the RTEMS RAM region (0x80000000 + RISCV_RAM_REGION_SIZE = 4 MiB);
  * requires a QEMU RAM covering it (e.g. -m 2G).
  */

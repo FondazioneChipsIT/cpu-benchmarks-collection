@@ -19,9 +19,9 @@
   htif {
     compatible = "ucb,htif0";
   };
-  memory@A0000000 {
+  memory@80000000 {
     device_type = "memory";
-    reg = <0x0 0xA0000000 0x0 0x1FFFE000>;
+    reg = <0x0 0x80000000 0x0 0x0BF00000>;
   };
   cpus {
     #address-cells = <1>;

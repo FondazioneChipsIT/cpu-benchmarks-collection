@@ -75,8 +75,8 @@
 const char rtems_test_name[] = "OMP OFFLOAD";
 
 /*
- * GVSoC maps the MAGIA L2 (0xC000_0000) on the part of the QEMU RAM seen at
- * 0xC000_0000 (UMA), so RTEMS and MAGIA use the same addresses
+ * GVSoC maps the MAGIA L2 (from 0x8C00_0000) on the part of the QEMU RAM seen at
+ * the same addresses (UMA), so RTEMS and MAGIA use the same addresses
  * (offload_layout.h). Outside the RTEMS RAM region: requires a QEMU RAM
  * covering it (e.g. -m 2G).
  */

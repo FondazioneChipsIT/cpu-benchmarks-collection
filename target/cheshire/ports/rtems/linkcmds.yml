@@ -7,7 +7,7 @@ content: |
      * MAGIA L2 window for the buffers shared with zero copy by the OpenMP
      * device MAGIADEV_SHMMEM (libopenmptargetmagia). Same values as
      * OFL_SHM_BASE / OFL_SHM_END in libmagiaapi/offload_layout.h: outside
-     * the offload region with the mailbox and the shared heap, below the MAGIA code (0xCC00_0000).
+     * the offload region with the mailbox and the shared heap, below TEST_END (0xCCFF_0000).
      */
     L2_OMP_SHM : ORIGIN = 0xC1000000, LENGTH = 0x0B000000
   }
